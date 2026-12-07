@@ -40,8 +40,9 @@ describe("completion scripts", { timeout: 20_000 }, () => {
     return out.split("\n").filter(Boolean);
   }
 
-  it("completes subcommands, including edit", () => {
+  it("completes subcommands, including edit and skill", () => {
     expect(bashComplete(["bet", "ed"])).toEqual(["edit"]);
+    expect(bashComplete(["bet", "sk"])).toEqual(["skill"]);
   });
 
   it("completes slugs for every slug-taking command", () => {

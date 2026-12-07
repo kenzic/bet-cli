@@ -10,6 +10,7 @@ import { registerShell } from "./commands/shell.js";
 import { registerCompletion } from "./commands/completion.js";
 import { registerIgnore } from "./commands/ignore.js";
 import { registerEdit } from "./commands/edit.js";
+import { registerSkill } from "./commands/skill.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as {
   version: string;
@@ -38,10 +39,10 @@ const AGENT_SKILL_HELP = `
 AI agent skill:
   bet ships an agent skill that teaches AI coding agents (Claude Code,
   Cursor, etc.) how to drive this CLI from natural-language requests.
-  Install it to supercharge your agent — drop the skills/bet/ folder
-  into your harness's skills directory (e.g. ~/.claude/skills/bet/).
 
-    https://github.com/kenzic/bet-cli/tree/main/skills/bet
+    bet skill install               install it for Claude Code
+    bet skill install --dir <dir>   install it into another agent's skills dir
+    bet skill                       print it, to load into any agent
 `;
 
 const program = new Command();
@@ -63,6 +64,9 @@ registerPath(program);
 program.commandsGroup("Shell integration:");
 registerShell(program);
 registerCompletion(program);
+
+program.commandsGroup("Agent integration:");
+registerSkill(program);
 
 program.commandsGroup("Index & config:");
 registerUpdate(program);

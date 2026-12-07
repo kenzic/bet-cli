@@ -12,6 +12,7 @@ const SUBCOMMANDS: [name: string, description: string][] = [
   ["path", "Print project path"],
   ["shell", "Print shell integration"],
   ["completion", "Print shell completion script"],
+  ["skill", "Print or install the AI agent skill"],
   ["ignore", "Manage ignored project paths"],
 ];
 
