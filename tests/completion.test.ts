@@ -51,6 +51,13 @@ describe("completion scripts", { timeout: 20_000 }, () => {
     }
   });
 
+  it("completes the subcommands of skill and ignore", () => {
+    expect(bashComplete(["bet", "skill", ""])).toEqual(["show", "install"]);
+    expect(bashComplete(["bet", "skill", "in"])).toEqual(["install"]);
+    expect(bashComplete(["bet", "ignore", ""])).toEqual(["add", "rm", "list"]);
+    expect(zshScript()).toContain("skill) compadd show install; return ;;");
+  });
+
   it("does not complete slugs for other commands", () => {
     expect(bashComplete(["bet", "update", "je"])).toEqual([]);
   });
