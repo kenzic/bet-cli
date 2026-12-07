@@ -1,4 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Command } from "commander";
 import {
@@ -84,10 +86,15 @@ describe("update", () => {
   });
 
   describe("update command", () => {
-    const codeRoot = path.resolve("/code");
+    // Roots must exist on disk: update refuses to scan missing ones.
+    const codeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bet-update-"));
     const projectPath = path.join(codeRoot, "api");
 
+    afterAll(() => fs.rmSync(codeRoot, { recursive: true, force: true }));
+
     beforeEach(() => {
+      vi.mocked(config.writeConfig).mockClear();
+      vi.mocked(scanRoots).mockClear();
       process.exitCode = undefined;
       vi.spyOn(process.stdout, "write").mockImplementation(() => true);
       vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -153,6 +160,45 @@ describe("update", () => {
 
       expect(written.roots).toEqual([{ path: codeRoot, name: "work" }]);
       expect(process.exitCode).toBeUndefined();
+    });
+
+    it("refuses a root that does not exist instead of emptying the index", async () => {
+      vi.mocked(config.readConfig).mockResolvedValue({
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        projects: {},
+      });
+      const missing = path.join(codeRoot, "typo");
+
+      const program = new Command();
+      registerUpdate(program);
+      await program.parseAsync(["node", "bet", "update", "--roots", missing, "--force"]);
+
+      expect(scanRoots).not.toHaveBeenCalled();
+      expect(config.writeConfig).not.toHaveBeenCalled();
+      expect(process.stderr.write).toHaveBeenCalledWith(
+        expect.stringContaining(`Root folder not found: ${missing}`),
+      );
+      expect(process.exitCode).toBe(1);
+    });
+
+    it("rejects an invalid --cron value before scanning", async () => {
+      vi.mocked(config.readConfig).mockResolvedValue({
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        projects: {},
+      });
+
+      const program = new Command();
+      registerUpdate(program);
+      await program.parseAsync(["node", "bet", "update", "--cron", "90m"]);
+
+      expect(scanRoots).not.toHaveBeenCalled();
+      expect(config.writeConfig).not.toHaveBeenCalled();
+      expect(process.stderr.write).toHaveBeenCalledWith(
+        expect.stringContaining("Invalid minutes: 90"),
+      );
+      expect(process.exitCode).toBe(1);
     });
   });
 });

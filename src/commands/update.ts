@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline";
 import { Command } from "commander";
@@ -17,6 +18,10 @@ import { log } from "../lib/logger.js";
 
 export const DEFAULT_SLUG_PARENT_FOLDERS = ["src", "app"];
 const DEFAULT_CRON_SCHEDULE = "1h";
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
 
 function parseRoots(value?: string): string[] | undefined {
   if (!value) return undefined;
@@ -88,6 +93,19 @@ async function promptYesNo(
       resolve(trimmed === "y" || trimmed === "yes");
     });
   });
+}
+
+/**
+ * Roots that are missing or not directories. Scanning one would quietly drop
+ * all of its projects (and their hand-edited metadata) from the index.
+ */
+export async function findMissingRoots(roots: RootConfig[]): Promise<string[]> {
+  const missing: string[] = [];
+  for (const root of roots) {
+    const stat = await fs.stat(root.path).catch(() => undefined);
+    if (!stat?.isDirectory()) missing.push(root.path);
+  }
+  return missing;
 }
 
 function formatRootPaths(roots: RootConfig[]): string {
@@ -175,25 +193,37 @@ async function buildProjectIndex(
   return projects;
 }
 
-async function applyCronOption(cron: true | string): Promise<void> {
-  const value = cron === true ? DEFAULT_CRON_SCHEDULE : cron;
-  const normalized = value.trim().toLowerCase();
+type CronAction =
+  | { remove: true }
+  | { remove: false; schedule: string; label: string };
 
-  if (normalized === "0" || normalized === "false") {
+/** Validates --cron up front, so a bad value fails before a full scan. */
+function parseCronOption(cron: true | string): CronAction {
+  const schedule = cron === true ? DEFAULT_CRON_SCHEDULE : cron;
+  const normalized = schedule.trim().toLowerCase();
+  if (normalized === "0" || normalized === "false") return { remove: true };
+  return {
+    remove: false,
+    schedule,
+    label: formatScheduleLabel(parseCronSchedule(schedule)),
+  };
+}
+
+async function applyCronOption(action: CronAction): Promise<void> {
+  if (action.remove) {
     await uninstallUpdateCron();
     process.stdout.write("Removed cron for bet update.\n");
     return;
   }
 
-  const label = formatScheduleLabel(parseCronSchedule(value));
   const entryScriptPath = path.resolve(process.argv[1] ?? "dist/index.js");
   const { wrapperPath, logPath } = await installUpdateCron({
     nodePath: process.execPath,
     entryScriptPath,
-    schedule: value,
+    schedule: action.schedule,
   });
   process.stdout.write(
-    `Installed cron for bet update (${label}).\n` +
+    `Installed cron for bet update (${action.label}).\n` +
       `  Wrapper script: ${wrapperPath}\n` +
       `  Log file: ${logPath}\n` +
       "  To view or edit crontab: crontab -l  /  crontab -e\n",
@@ -217,6 +247,8 @@ export function registerUpdate(program: Command): void {
         cron?: true | string;
       }) => {
         try {
+          const cronAction =
+            options.cron === undefined ? undefined : parseCronOption(options.cron);
           const config = await readConfig();
           const providedPaths = parseRoots(options.roots);
           const providedRoots = providedPaths
@@ -229,6 +261,17 @@ export function registerUpdate(program: Command): void {
             process.stderr.write(
               "Error: No roots specified. Please provide roots using --roots option.\n" +
                 "Example: bet update --roots /path/to/your/code\n",
+            );
+            process.exitCode = 1;
+            return;
+          }
+
+          const missingRoots = await findMissingRoots(rootsToUse);
+          if (missingRoots.length > 0) {
+            log.error("update failed: missing roots", missingRoots.join(", "));
+            process.stderr.write(
+              `Error: Root folder not found: ${missingRoots.join(", ")}\n` +
+                "Check the path, or pass the roots to index with --roots.\n",
             );
             process.exitCode = 1;
             return;
@@ -259,11 +302,11 @@ export function registerUpdate(program: Command): void {
             `roots=${roots.length}`,
           );
           process.stdout.write(
-            `Indexed ${projectCount} projects from ${roots.length} root(s).\n`,
+            `Indexed ${plural(projectCount, "project")} from ${plural(roots.length, "root")}.\n`,
           );
 
-          if (options.cron !== undefined) {
-            await applyCronOption(options.cron);
+          if (cronAction) {
+            await applyCronOption(cronAction);
           }
         } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
