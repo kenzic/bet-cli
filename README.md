@@ -127,8 +127,8 @@ Then Tab-complete the slug argument after `bet go `, `bet path `, `bet info `, o
   - **`--print`**: print selected path only (no shell `cd`)
   - **`--no-enter`**: do not run the project’s `onEnter` hook (if configured)
 - **`bet edit <slug>`**: Open a project in your editor.
-  - Uses `editor` from `config.json` when set.
-  - Falls back to the system default app opener when `editor` is not set.
+  - Uses `editor` from `config.json`, then `$VISUAL`, then `$EDITOR`, then the system default app opener.
+  - Terminal editors such as `vim` or `nano` open in the current terminal; GUI editors such as `code` open their own window.
 - **`bet shell`**: Print the shell integration snippet (see above).
 - **`bet completion [bash|zsh]`**: Print shell completion script for project name autocompletion (see above).
 - **`bet skill`**: Print the AI agent skill (see [Use with AI agents](#use-with-ai-agents)).
