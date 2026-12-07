@@ -1,4 +1,4 @@
-import chalk from "chalk";
+import { stdoutColor as chalk } from "../utils/color.js";
 import { Command } from "commander";
 import { readConfig } from "../lib/config.js";
 import { listProjects, projectListLabel } from "../lib/projects.js";

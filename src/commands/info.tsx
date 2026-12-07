@@ -1,4 +1,4 @@
-import chalk from "chalk";
+import { stdoutColor as chalk } from "../utils/color.js";
 import { Command } from "commander";
 import React from "react";
 import { renderToString, Box, Text } from "ink";
