@@ -96,20 +96,48 @@ function getEnvEditor(env: NodeJS.ProcessEnv): string | undefined {
   return undefined;
 }
 
-function spawnDetached(command: string, args: string[]): Promise<void> {
+const IGNORED_SIGNALS = ["SIGINT", "SIGQUIT"] as const;
+
+/**
+ * Runs the editor in the foreground on the user's terminal and waits for it,
+ * like git does. GUI launchers (code, cursor, open) hand off and return at
+ * once; terminal editors (vim, nano) need the terminal until they exit.
+ */
+function runEditor(command: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
+    // The `bet` shell function captures stdout, so hand the editor stderr's
+    // terminal instead: terminal editors refuse to draw into a pipe.
     const child = spawn(command, args, {
-      detached: true,
-      stdio: "ignore",
+      stdio: ["inherit", process.stdout.isTTY ? "inherit" : 2, "inherit"],
     });
 
-    child.once("error", (error) => {
-      reject(error);
+    // Ctrl+C belongs to the editor; bet must not exit out from under it.
+    const ignore = () => {};
+    for (const signal of IGNORED_SIGNALS) process.on(signal, ignore);
+    const cleanup = () => {
+      for (const signal of IGNORED_SIGNALS) process.off(signal, ignore);
+    };
+
+    child.once("error", (error: NodeJS.ErrnoException) => {
+      cleanup();
+      reject(
+        error.code === "ENOENT"
+          ? new Error(`Editor command not found: ${command}`)
+          : error,
+      );
     });
 
-    child.once("spawn", () => {
-      child.unref();
-      resolve();
+    child.once("exit", (code, signal) => {
+      cleanup();
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      reject(
+        new Error(
+          `Editor "${command}" exited with ${signal ? `signal ${signal}` : `code ${code}`}.`,
+        ),
+      );
     });
   });
 }
@@ -122,10 +150,10 @@ export async function openProjectInEditor(
   const preferredEditor = configuredEditor?.trim() || getEnvEditor(env);
   if (preferredEditor) {
     const parsed = parseEditorCommand(preferredEditor);
-    await spawnDetached(parsed.command, [...parsed.args, projectPath]);
+    await runEditor(parsed.command, [...parsed.args, projectPath]);
     return;
   }
 
   const fallback = getSystemOpenCommand(projectPath);
-  await spawnDetached(fallback.command, fallback.args);
+  await runEditor(fallback.command, fallback.args);
 }

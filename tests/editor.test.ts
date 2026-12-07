@@ -8,14 +8,10 @@ vi.mock("node:child_process", () => ({
 
 import { spawn } from "node:child_process";
 
-type SpawnedProcess = EventEmitter & {
-  unref: ReturnType<typeof vi.fn>;
-};
+type SpawnedProcess = EventEmitter;
 
 function createSpawnedProcess(): SpawnedProcess {
-  const child = new EventEmitter() as SpawnedProcess;
-  child.unref = vi.fn();
-  return child;
+  return new EventEmitter();
 }
 
 describe("editor", () => {
@@ -69,99 +65,98 @@ describe("editor", () => {
   });
 
   describe("openProjectInEditor", () => {
-    it("uses configured editor command with project path", async () => {
-      const child = createSpawnedProcess();
+    let child: SpawnedProcess;
+
+    beforeEach(() => {
+      child = createSpawnedProcess();
       vi.mocked(spawn).mockReturnValue(child as never);
+    });
 
-      const openPromise = openProjectInEditor("/tmp/project", "code -n");
-      child.emit("spawn");
+    /** Opens the editor, lets it exit with `code`, and returns the spawn call. */
+    async function openAndExit(
+      editor: string | undefined,
+      env: NodeJS.ProcessEnv = {},
+      code = 0,
+    ) {
+      const openPromise = openProjectInEditor("/tmp/project", editor, env);
+      child.emit("exit", code, null);
       await openPromise;
+      return vi.mocked(spawn).mock.calls[0];
+    }
 
-      expect(spawn).toHaveBeenCalledWith("code", ["-n", "/tmp/project"], {
-        detached: true,
-        stdio: "ignore",
+    it("uses configured editor command with project path", async () => {
+      const [command, args] = await openAndExit("code -n");
+      expect(command).toBe("code");
+      expect(args).toEqual(["-n", "/tmp/project"]);
+    });
+
+    it("waits for the editor to exit, so terminal editors keep the terminal", async () => {
+      let settled = false;
+      const openPromise = openProjectInEditor("/tmp/project", "vim", {}).then(() => {
+        settled = true;
       });
-      expect(child.unref).toHaveBeenCalledTimes(1);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(settled).toBe(false);
+
+      child.emit("exit", 0, null);
+      await openPromise;
+      expect(settled).toBe(true);
+    });
+
+    it("gives the editor stderr's terminal when stdout is captured", async () => {
+      const isTTY = process.stdout.isTTY;
+      process.stdout.isTTY = false;
+      try {
+        const [, , options] = await openAndExit("vim");
+        expect(options).toEqual({ stdio: ["inherit", 2, "inherit"] });
+      } finally {
+        process.stdout.isTTY = isTTY;
+      }
+    });
+
+    it("ignores Ctrl+C while the editor runs and restores it afterwards", async () => {
+      const before = process.listenerCount("SIGINT");
+      const openPromise = openProjectInEditor("/tmp/project", "vim", {});
+      expect(process.listenerCount("SIGINT")).toBe(before + 1);
+
+      child.emit("exit", 0, null);
+      await openPromise;
+      expect(process.listenerCount("SIGINT")).toBe(before);
     });
 
     it("falls back to system opener when editor is not configured", async () => {
-      const child = createSpawnedProcess();
-      vi.mocked(spawn).mockReturnValue(child as never);
-
-      const openPromise = openProjectInEditor("/tmp/project", undefined, {});
-      child.emit("spawn");
-      await openPromise;
-
-      expect(spawn).toHaveBeenCalledTimes(1);
-      expect(child.unref).toHaveBeenCalledTimes(1);
+      const [command, args] = await openAndExit(undefined);
+      expect({ command, args }).toEqual(getSystemOpenCommand("/tmp/project"));
     });
 
     it("uses VISUAL when config editor is not set", async () => {
-      const child = createSpawnedProcess();
-      vi.mocked(spawn).mockReturnValue(child as never);
-
-      const openPromise = openProjectInEditor(
-        "/tmp/project",
-        undefined,
-        { VISUAL: "nvim" },
-      );
-      child.emit("spawn");
-      await openPromise;
-
-      expect(spawn).toHaveBeenCalledWith("nvim", ["/tmp/project"], {
-        detached: true,
-        stdio: "ignore",
-      });
-      expect(child.unref).toHaveBeenCalledTimes(1);
+      const [command, args] = await openAndExit(undefined, { VISUAL: "nvim" });
+      expect(command).toBe("nvim");
+      expect(args).toEqual(["/tmp/project"]);
     });
 
     it("uses EDITOR when VISUAL is not set", async () => {
-      const child = createSpawnedProcess();
-      vi.mocked(spawn).mockReturnValue(child as never);
-
-      const openPromise = openProjectInEditor(
-        "/tmp/project",
-        undefined,
-        { EDITOR: "vim -p" },
-      );
-      child.emit("spawn");
-      await openPromise;
-
-      expect(spawn).toHaveBeenCalledWith("vim", ["-p", "/tmp/project"], {
-        detached: true,
-        stdio: "ignore",
-      });
-      expect(child.unref).toHaveBeenCalledTimes(1);
+      const [command, args] = await openAndExit(undefined, { EDITOR: "vim -p" });
+      expect(command).toBe("vim");
+      expect(args).toEqual(["-p", "/tmp/project"]);
     });
 
     it("prefers VISUAL over EDITOR", async () => {
-      const child = createSpawnedProcess();
-      vi.mocked(spawn).mockReturnValue(child as never);
-
-      const openPromise = openProjectInEditor(
-        "/tmp/project",
-        undefined,
-        { VISUAL: "nvim", EDITOR: "vim" },
-      );
-      child.emit("spawn");
-      await openPromise;
-
-      expect(spawn).toHaveBeenCalledWith("nvim", ["/tmp/project"], {
-        detached: true,
-        stdio: "ignore",
+      const [command] = await openAndExit(undefined, {
+        VISUAL: "nvim",
+        EDITOR: "vim",
       });
-      expect(child.unref).toHaveBeenCalledTimes(1);
+      expect(command).toBe("nvim");
     });
 
-    it("throws when spawn fails", async () => {
-      const child = createSpawnedProcess();
-      vi.mocked(spawn).mockReturnValue(child as never);
+    it("reports a missing editor command by name", async () => {
+      const openPromise = openProjectInEditor("/tmp/project", "nope-editor", {});
+      child.emit("error", Object.assign(new Error("spawn nope-editor ENOENT"), { code: "ENOENT" }));
+      await expect(openPromise).rejects.toThrow("Editor command not found: nope-editor");
+    });
 
-      const openPromise = openProjectInEditor("/tmp/project", "code");
-      const error = new Error("missing executable");
-      child.emit("error", error);
-
-      await expect(openPromise).rejects.toThrow("missing executable");
+    it("rejects when the editor exits with an error", async () => {
+      await expect(openAndExit("vim", {}, 1)).rejects.toThrow('Editor "vim" exited with code 1.');
     });
   });
 });

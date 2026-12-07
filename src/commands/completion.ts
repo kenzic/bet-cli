@@ -19,6 +19,18 @@ const SUBCOMMANDS: [name: string, description: string][] = [
 /** Subcommands whose first argument is a project slug. */
 const SLUG_COMMANDS = ["go", "path", "info", "edit"];
 
+/** Commands with their own subcommands, completed at the second position. */
+const NESTED_SUBCOMMANDS: Record<string, string[]> = {
+  skill: ["show", "install"],
+  ignore: ["add", "rm", "list"],
+};
+
+function nestedCases(body: (names: string) => string): string {
+  return Object.entries(NESTED_SUBCOMMANDS)
+    .map(([command, names]) => `      ${command}) ${body(names.join(" "))} ;;`)
+    .join("\n");
+}
+
 export function zshScript(): string {
   const subcommands = SUBCOMMANDS.map(
     ([name, description]) => `    '${name}:${description}'`,
@@ -34,6 +46,12 @@ ${subcommands}
   if (( CURRENT == 2 )); then
     _describe 'bet commands' subcommands
     return
+  fi
+
+  if (( CURRENT == 3 )); then
+    case \$words[2] in
+${nestedCases((names) => `compadd ${names}; return`)}
+    esac
   fi
 
   if (( \${slug_commands[(Ie)\$words[2]]} )); then
@@ -60,6 +78,12 @@ export function bashScript(): string {
   if (( COMP_CWORD == 1 )); then
     COMPREPLY=(\$(compgen -W "${subcommands}" -- "\$cur"))
     return
+  fi
+
+  if (( COMP_CWORD == 2 )); then
+    case "\${COMP_WORDS[1]}" in
+${nestedCases((names) => `COMPREPLY=(\$(compgen -W "${names}" -- "\$cur")); return`)}
+    esac
   fi
 
   case "\${COMP_WORDS[1]}" in

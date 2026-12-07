@@ -1,7 +1,7 @@
-import chalk from "chalk";
+import { stdoutColor as chalk } from "../utils/color.js";
 import { Command } from "commander";
 import React from "react";
-import { render, Box, Text } from "ink";
+import { renderToString, Box, Text } from "ink";
 import { getDirtyStatus, isInsideGitRepo } from "../lib/git.js";
 import { formatDate } from "../utils/format.js";
 import { pickProjectBySlug } from "../ui/pick-project.js";
@@ -170,9 +170,10 @@ export function registerInfo(program: Command): void {
             </Box>
           );
 
-          const { unmount } = render(view, { stdout: process.stdout });
-          await new Promise((resolve) => setTimeout(resolve, 0));
-          unmount();
+          // A one-shot view: print it once. A live render() redraws frames
+          // taller than the terminal on exit, leaving a second copy behind.
+          const columns = process.stdout.columns ?? process.stderr.columns ?? 80;
+          process.stdout.write(`${renderToString(view, { columns })}\n`);
           return;
         }
 

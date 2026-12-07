@@ -113,6 +113,7 @@ Then Tab-complete the slug argument after `bet go `, `bet path `, `bet info `, o
 - **`bet update`**: Scan configured roots and rebuild the project index.
   - **First-time setup**: `bet update --roots "$HOME/code,$HOME/work"`
   - If you pass `--roots` that differ from the roots already in config, you will be warned and must confirm (or use `--force` when not in a TTY). Re-passing the same roots does not prompt, and keeps their configured names.
+  - Every root must be an existing folder. If one is missing (a typo, or an unmounted drive), update stops without touching the index.
   - **Optional**: `--cron [frequency]` — install a `crontab` entry that runs `bet update` on a schedule. Use Nm (1–59), Nh (1–24), or Nd (1–31), e.g. `--cron 5m`, `--cron 1h` (default if omitted), `--cron 2d`. Use `--cron 0` or `--cron false` to remove the cron. Cron stdout/stderr are appended to `~/.config/bet/cron-update.log`; structured logs go to the main log file (see [Logging](#logging)).
 - **`bet list`**: List indexed projects (interactive by default).
   - **`--plain`**: non-interactive output
@@ -127,8 +128,8 @@ Then Tab-complete the slug argument after `bet go `, `bet path `, `bet info `, o
   - **`--print`**: print selected path only (no shell `cd`)
   - **`--no-enter`**: do not run the project’s `onEnter` hook (if configured)
 - **`bet edit <slug>`**: Open a project in your editor.
-  - Uses `editor` from `config.json` when set.
-  - Falls back to the system default app opener when `editor` is not set.
+  - Uses `editor` from `config.json`, then `$VISUAL`, then `$EDITOR`, then the system default app opener.
+  - Terminal editors such as `vim` or `nano` open in the current terminal; GUI editors such as `code` open their own window.
 - **`bet shell`**: Print the shell integration snippet (see above).
 - **`bet completion [bash|zsh]`**: Print shell completion script for project name autocompletion (see above).
 - **`bet skill`**: Print the AI agent skill (see [Use with AI agents](#use-with-ai-agents)).
@@ -156,7 +157,7 @@ bet writes a structured log file for debugging, especially when `bet update` run
 - **macOS**: `~/Library/Logs/bet/bet.log`
 - **Linux**: `~/.local/state/bet/bet.log` (or `$XDG_STATE_HOME/bet/bet.log`)
 
-Each line is timestamped and includes a level (`DEBUG`, `INFO`, `WARN`, `ERROR`). Set `BET_LOG_LEVEL=debug` for verbose output when troubleshooting (e.g. in your cron environment). When run from cron, stdout/stderr are also captured in `~/.config/bet/cron-update.log`; the main log file is the structured, level-based log.
+Each line is timestamped and includes a level (`DEBUG`, `INFO`, `WARN`, `ERROR`). Set `BET_LOG_LEVEL=debug` for verbose output when troubleshooting (e.g. in your cron environment); while it is set, log lines are also echoed to the terminal. When run from cron, stdout/stderr are also captured in `~/.config/bet/cron-update.log`; the main log file is the structured, level-based log.
 
 ### Advanced filtering with `--json`
 
@@ -214,4 +215,10 @@ Run unit tests (Vitest):
 ```sh
 pnpm test
 pnpm test:coverage   # with coverage report
+```
+
+Publish with `pnpm release`. It builds and tests before publishing, so it is safe even with `ignore-scripts=true`, which skips `prepublishOnly` and would otherwise ship whatever stale `dist/` is on disk:
+
+```sh
+pnpm release
 ```

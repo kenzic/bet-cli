@@ -20,6 +20,9 @@ function parseLogLevel(): LogLevel {
 }
 
 const minLevelOrder: number = LEVEL_ORDER[parseLogLevel()];
+// Commands print their own user-facing messages; log lines only reach the
+// terminal when the user asks for them while troubleshooting.
+const mirrorToTerminal = Boolean(process.env.BET_LOG_LEVEL?.trim());
 let fileStream: fs.WriteStream | null = null;
 
 function ensureStream(): fs.WriteStream {
@@ -56,7 +59,7 @@ function write(level: LogLevel, message: string, stack?: string): void {
   } catch {
     // Avoid throwing from logger; best-effort only
   }
-  if (process.stderr.isTTY) {
+  if (mirrorToTerminal && process.stderr.isTTY) {
     process.stderr.write(line);
   }
 }
