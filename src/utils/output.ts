@@ -1,13 +1,10 @@
 import { Project } from '../lib/types.js';
+import { shellQuote } from './shell.js';
 
 export type OutputMode = {
   printOnly?: boolean;
   noEnter?: boolean;
 };
-
-function shellQuote(value: string): string {
-  return JSON.stringify(value);
-}
 
 export function emitSelection(project: Project, mode: OutputMode = {}): void {
   if (mode.printOnly || process.env.BET_EVAL !== '1') {

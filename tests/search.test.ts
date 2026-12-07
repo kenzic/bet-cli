@@ -8,7 +8,7 @@ const makeProject = (overrides: Partial<Project>): Project => ({
   name: "a",
   path: "/root/a",
   root: "/root",
-  group: "root",
+  rootName: "root",
   hasGit: true,
   hasReadme: true,
   auto: { lastIndexedAt: new Date().toISOString() },

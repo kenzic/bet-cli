@@ -55,6 +55,12 @@ describe("paths", () => {
 
     it("returns false when child goes up from parent", () => {
       expect(isSubpath("/a/../b", "/a")).toBe(false);
+      expect(isSubpath("/", "/a")).toBe(false);
+    });
+
+    it("returns true for child dirs whose names start with ..", () => {
+      expect(isSubpath("/a/..cache", "/a")).toBe(true);
+      expect(isSubpath("/a/...", "/a")).toBe(true);
     });
   });
 });

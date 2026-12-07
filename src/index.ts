@@ -1,9 +1,23 @@
 #!/usr/bin/env node
 /**
- * Set FORCE_COLOR before any module (including Ink/chalk) is loaded so that
- * list/search/info render with colors. ESM hoists static imports, so we must
- * use a dynamic import here.
+ * Force color on before any module (including Ink/chalk) is loaded. chalk
+ * detects color support from stdout, but the `bet` shell function captures
+ * stdout, so list/search/info would otherwise render without color. ESM
+ * hoists static imports, so main.js must be loaded with a dynamic import.
+ *
+ * The level comes from stderr (where the interactive UI renders) because
+ * chalk treats a numeric FORCE_COLOR as an exact level. A user-provided
+ * FORCE_COLOR or NO_COLOR always wins.
  */
-process.env.FORCE_COLOR = "1";
+if (process.env.FORCE_COLOR === undefined && process.env.NO_COLOR === undefined) {
+  const depth = process.stderr.isTTY ? process.stderr.getColorDepth() : 4;
+  process.env.FORCE_COLOR = depth >= 24 ? "3" : depth >= 8 ? "2" : "1";
+}
+
+// Exit quietly when the reader goes away early (e.g. `bet list --plain | head -1`).
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code === "EPIPE") process.exit(0);
+  throw error;
+});
 
 await import("./main.js");

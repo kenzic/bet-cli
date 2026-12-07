@@ -1,21 +1,28 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-const README_NAMES = ["README.md", "readme.md", "Readme.md", "README.MD"];
+const README_NAME = "readme.md";
+const PREVIEW_LENGTH = 500;
+// Real tags (<div>, </p>, <img .../>) and comments, but not a bare "<" in prose.
+const HTML_TAG_REGEX = /<!--[\s\S]*?-->|<\/?[a-zA-Z][^<>]*>/g;
 
+/**
+ * Finds the project's README.md regardless of filename case (the scanner
+ * matches case-insensitively, so this must too on case-sensitive filesystems).
+ */
 export async function readReadmePath(
   projectPath: string,
 ): Promise<string | undefined> {
-  for (const name of README_NAMES) {
-    const candidate = path.join(projectPath, name);
-    try {
-      await fs.access(candidate);
-      return candidate;
-    } catch {
-      // ignore
-    }
+  let entries: string[];
+  try {
+    entries = await fs.readdir(projectPath);
+  } catch {
+    return undefined;
   }
-  return undefined;
+  const name =
+    entries.find((entry) => entry === "README.md") ??
+    entries.find((entry) => entry.toLowerCase() === README_NAME);
+  return name ? path.join(projectPath, name) : undefined;
 }
 
 export async function readReadmeContent(
@@ -25,20 +32,15 @@ export async function readReadmeContent(
   const readmePath = await readReadmePath(projectPath);
   if (!readmePath) return undefined;
 
-  let content = await fs.readFile(readmePath, "utf8");
-  // remove html tags
-  content = content.replace(/<[^>]*>?/g, "");
+  const content = (await fs.readFile(readmePath, "utf8")).replace(
+    HTML_TAG_REGEX,
+    "",
+  );
 
-  if (options?.full) {
+  if (options?.full || content.length <= PREVIEW_LENGTH) {
     return content;
   }
-
-  // only grab the first 500 characters, and add ... if there are more
-  const truncated = content.slice(0, 500);
-  if (content.length > 500) {
-    return `${truncated}...`;
-  }
-  return truncated;
+  return `${content.slice(0, PREVIEW_LENGTH)}...`;
 }
 
 export async function readReadmeDescription(
