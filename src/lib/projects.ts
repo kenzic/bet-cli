@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { Config, Project } from './types.js';
 
 export function listProjects(config: Config): Project[] {
@@ -10,6 +11,16 @@ export function listProjects(config: Config): Project[] {
 
 export function projectLabel(project: Project): string {
   return `${project.rootName}/${project.slug}`;
+}
+
+/** Path relative to the project's root (or its folder name if it is the root). */
+export function projectRelativePath(project: Project): string {
+  return path.relative(project.root, project.path) || path.basename(project.path);
+}
+
+/** One-line label used by `list` and `search`: "slug [root] relative/path". */
+export function projectListLabel(project: Project): string {
+  return `${project.slug} [${project.rootName}] ${projectRelativePath(project)}`;
 }
 
 export function findBySlug(projects: Project[], slug: string): Project[] {

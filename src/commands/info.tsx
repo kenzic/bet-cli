@@ -2,12 +2,9 @@ import chalk from "chalk";
 import { Command } from "commander";
 import React from "react";
 import { render, Box, Text } from "ink";
-import { readConfig } from "../lib/config.js";
-import { findBySlug, listProjects, projectLabel } from "../lib/projects.js";
 import { getDirtyStatus, isInsideGitRepo } from "../lib/git.js";
 import { formatDate } from "../utils/format.js";
-import { promptSelect } from "../ui/prompt.js";
-import { SelectEntry } from "../ui/select.js";
+import { pickProjectBySlug } from "../ui/pick-project.js";
 import { readReadmeContent } from "../lib/readme.js";
 import Markdown from "../ui/markdown.js";
 
@@ -26,7 +23,10 @@ type MetaRowProps = {
 
 const MetaRow: React.FC<MetaRowProps> = ({ label, value, valueColor }) => (
   <Box>
-    <Text bold color="gray">{`${label}: `}</Text>
+    {/* Keep the label intact; long values (paths) wrap instead. */}
+    <Box flexShrink={0} marginRight={1}>
+      <Text bold color="gray">{`${label}:`}</Text>
+    </Box>
     <Text color={valueColor} bold={!!valueColor}>
       {value}
     </Text>
@@ -41,43 +41,9 @@ export function registerInfo(program: Command): void {
     .option("--full", "Show full README content")
     .action(
       async (slug: string, options: { json?: boolean; full?: boolean }) => {
-        const config = await readConfig();
-        const projects = listProjects(config);
-        const matches = findBySlug(projects, slug);
-
-        if (matches.length === 0) {
-          process.stderr.write(`No project found for slug "${slug}".\n`);
-          process.exitCode = 1;
-          return;
-        }
-
-        let project = matches[0];
-
-        if (matches.length > 1) {
-          if (!process.stdin.isTTY) {
-            process.stderr.write(`Slug "${slug}" is ambiguous. Matches:\n`);
-            for (const item of matches) {
-              process.stderr.write(`  ${projectLabel(item)} ${item.path}\n`);
-            }
-            process.exitCode = 1;
-            return;
-          }
-
-          const items: SelectEntry<(typeof matches)[number]>[] = matches.map(
-            (item) => ({
-              label: projectLabel(item),
-              hint: item.path,
-              value: item,
-              type: "item",
-            }),
-          );
-
-          const selected = await promptSelect(items, {
-            title: `Select ${slug}`,
-          });
-          if (!selected) return;
-          project = selected.value;
-        }
+        const picked = await pickProjectBySlug(slug);
+        if (!picked) return;
+        const { project } = picked;
 
         if (options.json) {
           process.stdout.write(JSON.stringify(project, null, 2));
@@ -165,18 +131,18 @@ export function registerInfo(program: Command): void {
                   <MetaRow label="Root" value={project.rootName} />
                   <MetaRow label="Root path" value={project.root} />
                   {project.user?.tags?.length ? (
-                    <Box>
-                      <Text bold color="gray">{`Tags: `}</Text>
-                      <Text color="magenta">
-                        {project.user.tags.join(", ")}
-                      </Text>
-                    </Box>
+                    <MetaRow
+                      label="Tags"
+                      value={project.user.tags.join(", ")}
+                      valueColor="magenta"
+                    />
                   ) : null}
                   {project.user?.onEnter ? (
-                    <Box>
-                      <Text bold color="gray">{`On enter: `}</Text>
-                      <Text color="blue">{project.user.onEnter}</Text>
-                    </Box>
+                    <MetaRow
+                      label="On enter"
+                      value={project.user.onEnter}
+                      valueColor="blue"
+                    />
                   ) : null}
                 </Box>
               </Box>

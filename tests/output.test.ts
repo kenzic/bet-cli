@@ -8,7 +8,7 @@ const makeProject = (overrides: Partial<Project>): Project => ({
   name: "a",
   path: "/path/to/project",
   root: "/root",
-  group: "root",
+  rootName: "root",
   hasGit: true,
   hasReadme: true,
   auto: { lastIndexedAt: new Date().toISOString() },
@@ -48,7 +48,17 @@ describe("output", () => {
     emitSelection(project, {});
     const out = writeSpy.mock.calls.map((c) => c[0]).join("");
     expect(out).toContain("__BET_EVAL__");
-    expect(out).toContain('cd "/my/project"');
+    expect(out).toContain("cd '/my/project'");
+    process.env.BET_EVAL = orig;
+  });
+
+  it("single-quotes the path so shell metacharacters are not evaluated", () => {
+    const orig = process.env.BET_EVAL;
+    process.env.BET_EVAL = "1";
+    const project = makeProject({ path: "/code/$(touch pwned)/`id`/it's" });
+    emitSelection(project, {});
+    const out = writeSpy.mock.calls.map((c) => c[0]).join("");
+    expect(out).toBe("__BET_EVAL__cd '/code/$(touch pwned)/`id`/it'\\''s'");
     process.env.BET_EVAL = orig;
   });
 

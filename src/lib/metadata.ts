@@ -26,14 +26,17 @@ export async function computeMetadata(projectPath: string, hasGit: boolean, igno
     if (newest === undefined || mtime > newest) newest = mtime;
   }
 
-  const description = await readReadmeDescription(projectPath);
-  const startedAt = hasGit ? await getFirstCommitDate(projectPath) : undefined;
-  const dirty = hasGit ? await getDirtyStatus(projectPath) : undefined;
+  const [description, startedAt, dirty] = await Promise.all([
+    readReadmeDescription(projectPath),
+    hasGit ? getFirstCommitDate(projectPath) : undefined,
+    hasGit ? getDirtyStatus(projectPath) : undefined,
+  ]);
 
   return {
     description,
-    startedAt: startedAt ?? (oldest ? new Date(oldest).toISOString() : undefined),
-    lastModifiedAt: newest ? new Date(newest).toISOString() : undefined,
+    startedAt:
+      startedAt ?? (oldest !== undefined ? new Date(oldest).toISOString() : undefined),
+    lastModifiedAt: newest !== undefined ? new Date(newest).toISOString() : undefined,
     lastIndexedAt: nowIso,
     dirty,
   };

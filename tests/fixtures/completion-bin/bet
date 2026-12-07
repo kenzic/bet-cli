@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stub `bet` for tests/completion.test.ts: lists slugs (one with shell
+# metacharacters) and honours `completion --list --prefix <p>` like the real CLI.
+# Committed rather than generated so macOS only security-scans it once.
+prefix=""
+if [ "$3" = "--prefix" ]; then prefix="$4"; fi
+printf '%s\n' 'api-server' 'jekyll-blog' 'odd $(touch PWNED) `touch PWNED2` dir' | grep -i "^$prefix" || true

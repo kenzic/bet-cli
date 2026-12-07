@@ -6,17 +6,6 @@ import { isInsideGitRepo } from "./git.js";
 
 const README_PATTERNS = ["**/README.md", "**/readme.txt"];
 
-function resolveProjectRoot(matchPath: string): string {
-  const container = path.dirname(matchPath);
-  // if (
-  //   path.basename(container) === "src" ||
-  //   path.basename(container) === "app"
-  // ) {
-  //   return path.dirname(container);
-  // }
-  return container;
-}
-
 function addCandidate(
   map: Map<string, ProjectCandidate>,
   projectPath: string,
@@ -46,11 +35,10 @@ function addCandidate(
 export async function scanRoots(roots: string[], ignores: string[]): Promise<ProjectCandidate[]> {
   const candidates = new Map<string, ProjectCandidate>();
 
+  // Exclude .git/** from ignores when scanning for .git directories
+  const gitIgnores = ignores.filter((pattern) => pattern !== "**/.git/**");
+
   for (const root of roots) {
-    // Exclude .git/** from ignores when scanning for .git directories
-    const gitIgnores = ignores.filter(
-      (pattern) => pattern !== "**/.git/**",
-    );
     const gitMatches = await fg("**/.git", {
       cwd: root,
       dot: true,
@@ -60,11 +48,11 @@ export async function scanRoots(roots: string[], ignores: string[]): Promise<Pro
       ignore: gitIgnores,
     });
 
+    // Matches are relative to `root`, so the containing dir is always inside it.
     for (const match of gitMatches) {
-      const absMatch = path.join(root, match);
-      const projectRoot = resolveProjectRoot(absMatch);
-      if (!projectRoot.startsWith(root)) continue;
-      addCandidate(candidates, projectRoot, root, { hasGit: true });
+      addCandidate(candidates, path.dirname(path.join(root, match)), root, {
+        hasGit: true,
+      });
     }
 
     const readmeMatches = await fg(README_PATTERNS, {
@@ -77,10 +65,9 @@ export async function scanRoots(roots: string[], ignores: string[]): Promise<Pro
     });
 
     for (const match of readmeMatches) {
-      const absMatch = path.join(root, match);
-      const projectRoot = resolveProjectRoot(absMatch);
-      if (!projectRoot.startsWith(root)) continue;
-      addCandidate(candidates, projectRoot, root, { hasReadme: true });
+      addCandidate(candidates, path.dirname(path.join(root, match)), root, {
+        hasReadme: true,
+      });
     }
   }
 
@@ -97,13 +84,10 @@ export async function scanRoots(roots: string[], ignores: string[]): Promise<Pro
     }
   }
 
-  // Check git status for all candidates (including those inside parent repos)
+  // Candidates found via README may still live inside a parent git repo.
   for (const candidate of filtered) {
-    if (!candidate.hasGit) {
-      const hasGit = await isInsideGitRepo(candidate.path);
-      if (hasGit) {
-        candidate.hasGit = true;
-      }
+    if (!candidate.hasGit && (await isInsideGitRepo(candidate.path))) {
+      candidate.hasGit = true;
     }
   }
 

@@ -1,8 +1,7 @@
 import chalk from "chalk";
 import { Command } from "commander";
 import { readConfig } from "../lib/config.js";
-import path from "node:path";
-import { listProjects } from "../lib/projects.js";
+import { listProjects, projectListLabel } from "../lib/projects.js";
 import type { Project, RootConfig } from "../lib/types.js";
 import { emitSelection } from "../utils/output.js";
 import { promptSelect } from "../ui/prompt.js";
@@ -20,15 +19,6 @@ const GROUP_COLORS = [
 
 function groupColor(index: number): string {
   return GROUP_COLORS[index % GROUP_COLORS.length];
-}
-
-function relativePath(projectPath: string, root: string): string {
-  const rel = path.relative(root, projectPath);
-  return rel || path.basename(projectPath);
-}
-
-function formatLabel(slug: string, rootName: string, relPath: string): string {
-  return `${slug} [${rootName}] ${relPath}`;
 }
 
 function orderedGroupsByConfigRoots(
@@ -102,10 +92,7 @@ export function registerList(program: Command): void {
             const label = chalk.hex(color).bold(`[${rootName}]`);
             process.stdout.write(`${label}\n`);
             for (const project of items) {
-              const rel = relativePath(project.path, project.root);
-              process.stdout.write(
-                `  ${chalk.reset(formatLabel(project.slug, project.rootName, rel))}\n`,
-              );
+              process.stdout.write(`  ${projectListLabel(project)}\n`);
             }
           }
           return;
@@ -124,10 +111,9 @@ export function registerList(program: Command): void {
             color: groupColor(groupIndex++),
           });
           for (const project of items) {
-            const rel = relativePath(project.path, project.root);
             rows.push({
               type: "item",
-              label: formatLabel(project.slug, project.rootName, rel),
+              label: projectListLabel(project),
               value: project,
             });
           }

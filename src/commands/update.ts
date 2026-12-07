@@ -13,8 +13,10 @@ import { scanRoots } from "../lib/scan.js";
 import { computeMetadata } from "../lib/metadata.js";
 import { getEffectiveIgnores, isPathIgnored } from "../lib/ignore.js";
 import { Config, Project, RootConfig } from "../lib/types.js";
-import { isInsideGitRepo } from "../lib/git.js";
 import { log } from "../lib/logger.js";
+
+export const DEFAULT_SLUG_PARENT_FOLDERS = ["src", "app"];
+const DEFAULT_CRON_SCHEDULE = "1h";
 
 function parseRoots(value?: string): string[] | undefined {
   if (!value) return undefined;
@@ -24,23 +26,37 @@ function parseRoots(value?: string): string[] | undefined {
     .filter(Boolean);
 }
 
-function pathsToRootConfigs(paths: string[]): RootConfig[] {
+/** Builds root configs for --roots, keeping display names of roots already in config. */
+function pathsToRootConfigs(
+  paths: string[],
+  configRoots: RootConfig[],
+): RootConfig[] {
   return paths.map((p) => {
     const abs = normalizeAbsolute(p);
-    return { path: abs, name: path.basename(abs) };
+    const existing = configRoots.find((r) => r.path === abs);
+    return { path: abs, name: existing?.name ?? path.basename(abs) };
   });
 }
 
+/**
+ * True when --roots would replace a different, non-empty set of configured
+ * roots. Re-passing the same roots (in any order) is not an override.
+ */
 export function willOverrideRoots(
   providedRootConfigs: RootConfig[] | undefined,
   configRoots: RootConfig[],
 ): boolean {
-  return !!(providedRootConfigs !== undefined && configRoots.length > 0);
+  if (providedRootConfigs === undefined || configRoots.length === 0) {
+    return false;
+  }
+  const provided = new Set(providedRootConfigs.map((r) => r.path));
+  const configured = new Set(configRoots.map((r) => r.path));
+  return (
+    provided.size !== configured.size ||
+    [...provided].some((p) => !configured.has(p))
+  );
 }
 
-const DEFAULT_SLUG_PARENT_FOLDERS = ["src", "app"];
-
-export { DEFAULT_SLUG_PARENT_FOLDERS };
 export function projectSlug(
   pathName: string,
   slugParentFolders: string[],
@@ -62,7 +78,7 @@ async function promptYesNo(
   });
   return new Promise((resolve) => {
     const defaultHint = defaultNo ? "y/N" : "Y/n";
-    rl.question(question + " [" + defaultHint + "] ", (answer) => {
+    rl.question(`${question} [${defaultHint}] `, (answer) => {
       rl.close();
       const trimmed = answer.trim().toLowerCase();
       if (!trimmed) {
@@ -72,6 +88,116 @@ async function promptYesNo(
       resolve(trimmed === "y" || trimmed === "yes");
     });
   });
+}
+
+function formatRootPaths(roots: RootConfig[]): string {
+  return roots.map((r) => r.path).join(", ");
+}
+
+/** Returns false if the user declined (or could not confirm) the override. */
+async function confirmRootOverride(
+  configRoots: RootConfig[],
+  providedRoots: RootConfig[],
+  force: boolean | undefined,
+): Promise<boolean> {
+  const configured = formatRootPaths(configRoots);
+  const provided = formatRootPaths(providedRoots);
+  log.warn(
+    "--roots overrides configured roots",
+    `configured: ${configured}`,
+    `provided: ${provided}`,
+  );
+  process.stderr.write(
+    "Warning: --roots will override your configured roots.\n" +
+      `  Configured: ${configured}\n` +
+      `  Provided:   ${provided}\n`,
+  );
+
+  if (process.stdin.isTTY) {
+    const confirmed = await promptYesNo("Continue?", true);
+    if (!confirmed) {
+      log.info("update aborted by user");
+      process.stderr.write("Aborted.\n");
+    }
+    return confirmed;
+  }
+
+  if (force) return true;
+  log.error(
+    "update failed: refusing to override roots without confirmation (use --force when not in TTY)",
+  );
+  process.stderr.write(
+    "Error: Refusing to override without confirmation. Run interactively or use --force.\n",
+  );
+  process.exitCode = 1;
+  return false;
+}
+
+async function buildProjectIndex(
+  config: Config,
+  roots: RootConfig[],
+): Promise<Record<string, Project>> {
+  const rootPaths = roots.map((r) => r.path);
+  log.info("update started", `roots=${rootPaths.join(", ")}`);
+  log.debug("scanning roots", rootPaths.length, "root(s)");
+
+  const ignores = getEffectiveIgnores(config);
+  const ignoredPaths = config.ignoredPaths ?? [];
+  const candidates = (await scanRoots(rootPaths, ignores)).filter(
+    (c) => !isPathIgnored(c.path, ignoredPaths),
+  );
+  log.debug("found", candidates.length, "candidate(s) after ignoring paths");
+
+  const slugParentFolders =
+    config.slugParentFolders ?? DEFAULT_SLUG_PARENT_FOLDERS;
+  const projects: Record<string, Project> = {};
+
+  for (const candidate of candidates) {
+    const auto = await computeMetadata(candidate.path, candidate.hasGit, ignores);
+    const slug = projectSlug(candidate.path, slugParentFolders);
+    const rootConfig = roots.find((r) => r.path === candidate.root);
+
+    projects[candidate.path] = {
+      id: candidate.path,
+      slug,
+      name: slug,
+      path: candidate.path,
+      root: candidate.root,
+      rootName: rootConfig?.name ?? path.basename(candidate.root),
+      hasGit: candidate.hasGit,
+      hasReadme: candidate.hasReadme,
+      auto,
+      // Preserve hand-edited metadata (tags, description, onEnter) across rescans.
+      user: config.projects[candidate.path]?.user,
+    };
+  }
+
+  return projects;
+}
+
+async function applyCronOption(cron: true | string): Promise<void> {
+  const value = cron === true ? DEFAULT_CRON_SCHEDULE : cron;
+  const normalized = value.trim().toLowerCase();
+
+  if (normalized === "0" || normalized === "false") {
+    await uninstallUpdateCron();
+    process.stdout.write("Removed cron for bet update.\n");
+    return;
+  }
+
+  const label = formatScheduleLabel(parseCronSchedule(value));
+  const entryScriptPath = path.resolve(process.argv[1] ?? "dist/index.js");
+  const { wrapperPath, logPath } = await installUpdateCron({
+    nodePath: process.execPath,
+    entryScriptPath,
+    schedule: value,
+  });
+  process.stdout.write(
+    `Installed cron for bet update (${label}).\n` +
+      `  Wrapper script: ${wrapperPath}\n` +
+      `  Log file: ${logPath}\n` +
+      "  To view or edit crontab: crontab -l  /  crontab -e\n",
+  );
 }
 
 export function registerUpdate(program: Command): void {
@@ -88,19 +214,17 @@ export function registerUpdate(program: Command): void {
       async (options: {
         roots?: string;
         force?: boolean;
-        cron?: boolean | string;
+        cron?: true | string;
       }) => {
         try {
           const config = await readConfig();
           const providedPaths = parseRoots(options.roots);
-          const providedRootConfigs = providedPaths
-            ? pathsToRootConfigs(providedPaths)
+          const providedRoots = providedPaths
+            ? pathsToRootConfigs(providedPaths, config.roots)
             : undefined;
-          const configRoots =
-            config.roots.length > 0 ? config.roots : undefined;
-          const rootsToUse = providedRootConfigs ?? configRoots;
+          const rootsToUse = providedRoots ?? config.roots;
 
-          if (!rootsToUse || rootsToUse.length === 0) {
+          if (rootsToUse.length === 0) {
             log.error("update failed: no roots specified");
             process.stderr.write(
               "Error: No roots specified. Please provide roots using --roots option.\n" +
@@ -110,177 +234,41 @@ export function registerUpdate(program: Command): void {
             return;
           }
 
-          const willOverride = willOverrideRoots(
-            providedRootConfigs,
-            config.roots,
-          );
-
-          if (willOverride) {
-            log.warn(
-              "--roots overrides configured roots",
-              "configured:",
-              configRoots!.map((r) => r.path).join(", "),
-              "provided:",
-              providedRootConfigs!.map((r) => r.path).join(", "),
-            );
-            process.stderr.write(
-              "Warning: --roots will override your configured roots.\n" +
-                "  Configured: " +
-                configRoots!.map((r) => r.path).join(", ") +
-                "\n  Provided:   " +
-                providedRootConfigs!.map((r) => r.path).join(", ") +
-                "\n",
-            );
-            if (!process.stdin.isTTY) {
-              if (!options.force) {
-                log.error(
-                  "update failed: refusing to override roots without confirmation (use --force when not in TTY)",
-                );
-                process.stderr.write(
-                  "Error: Refusing to override without confirmation. Run interactively or use --force.\n",
-                );
-                process.exitCode = 1;
-                return;
-              }
-            } else {
-              const confirmed = await promptYesNo("Continue?", true);
-              if (!confirmed) {
-                log.info("update aborted by user");
-                process.stderr.write("Aborted.\n");
-                return;
-              }
-            }
+          if (
+            willOverrideRoots(providedRoots, config.roots) &&
+            !(await confirmRootOverride(config.roots, rootsToUse, options.force))
+          ) {
+            return;
           }
 
-          const rootsResolved = resolveRoots(rootsToUse);
-          const rootPaths = rootsResolved.map((r) => r.path);
-          log.info("update started", "roots=" + rootPaths.join(", "));
-          log.debug("scanning roots", rootPaths.length, "root(s)");
-          const ignores = getEffectiveIgnores(config);
-          const candidates = await scanRoots(rootPaths, ignores);
-          const ignoredPaths = config.ignoredPaths ?? [];
-          const filteredCandidates = candidates.filter(
-            (c) => !isPathIgnored(c.path, ignoredPaths),
-          );
-          log.debug(
-            "found",
-            filteredCandidates.length,
-            "candidate(s) after ignoring paths",
-          );
-          const projects: Record<string, Project> = {};
-
-          for (const candidate of filteredCandidates) {
-            const hasGit = await isInsideGitRepo(candidate.path);
-            const auto = await computeMetadata(candidate.path, hasGit, ignores);
-            const slug = projectSlug(
-              candidate.path,
-              config.slugParentFolders ?? DEFAULT_SLUG_PARENT_FOLDERS,
-            );
-            const existing = config.projects[candidate.path];
-            const rootConfig = rootsResolved.find(
-              (r) => r.path === candidate.root,
-            );
-            const rootName = rootConfig?.name ?? path.basename(candidate.root);
-
-            const project: Project = {
-              id: candidate.path,
-              slug,
-              name: slug,
-              path: candidate.path,
-              root: candidate.root,
-              rootName,
-              hasGit,
-              hasReadme: candidate.hasReadme,
-              auto,
-              user: existing?.user,
-            };
-
-            projects[candidate.path] = project;
-          }
+          const roots = resolveRoots(rootsToUse);
+          const projects = await buildProjectIndex(config, roots);
 
           const nextConfig: Config = {
-            version: config.version ?? 1,
-            roots: rootsResolved,
+            ...config,
+            roots,
             projects,
             updatedAt: new Date().toISOString(),
-            ...(config.ignores !== undefined && { ignores: config.ignores }),
-            ...(config.ignoredPaths !== undefined && {
-              ignoredPaths: config.ignoredPaths,
-            }),
-            ...(config.slugParentFolders !== undefined && {
-              slugParentFolders: config.slugParentFolders,
-            }),
           };
-
           await writeConfig(nextConfig);
 
           const projectCount = Object.keys(projects).length;
-          const rootCount = rootsResolved.length;
           log.info(
             "update completed",
-            "projects=" + projectCount,
-            "roots=" + rootCount,
+            `projects=${projectCount}`,
+            `roots=${roots.length}`,
           );
-
           process.stdout.write(
-            "Indexed " +
-              projectCount +
-              " projects from " +
-              rootCount +
-              " root(s).\n",
+            `Indexed ${projectCount} projects from ${roots.length} root(s).\n`,
           );
 
-          if (options.cron !== undefined && options.cron !== false) {
-            const entryScriptPath = path.isAbsolute(process.argv[1] ?? "")
-              ? process.argv[1]
-              : path.resolve(process.cwd(), process.argv[1] ?? "dist/index.js");
-            const cronOpt = options.cron;
-            if (cronOpt === true) {
-              const { wrapperPath, logPath } = await installUpdateCron({
-                nodePath: process.execPath,
-                entryScriptPath,
-                schedule: "1h",
-              });
-              process.stdout.write(
-                "Installed cron for bet update (every hour).\n",
-              );
-              process.stdout.write(
-                `  Wrapper script: ${wrapperPath}\n  Log file: ${logPath}\n  To view or edit crontab: crontab -l  /  crontab -e\n`,
-              );
-            } else if (typeof cronOpt === "string") {
-              const normalized = cronOpt.trim().toLowerCase();
-              if (normalized === "0" || normalized === "false") {
-                await uninstallUpdateCron();
-                process.stdout.write("Removed cron for bet update.\n");
-              } else {
-                try {
-                  const parsed = parseCronSchedule(cronOpt);
-                  const { wrapperPath, logPath } = await installUpdateCron({
-                    nodePath: process.execPath,
-                    entryScriptPath,
-                    schedule: cronOpt,
-                  });
-                  const label = formatScheduleLabel(parsed);
-                  process.stdout.write(
-                    `Installed cron for bet update (${label}).\n`,
-                  );
-                  process.stdout.write(
-                    `  Wrapper script: ${wrapperPath}\n  Log file: ${logPath}\n  To view or edit crontab: crontab -l  /  crontab -e\n`,
-                  );
-                } catch (err) {
-                  const message =
-                    err instanceof Error ? err.message : String(err);
-                  log.error(err instanceof Error ? err : new Error(message));
-                  process.stderr.write(`Error: ${message}\n`);
-                  process.exitCode = 1;
-                }
-              }
-            }
+          if (options.cron !== undefined) {
+            await applyCronOption(options.cron);
           }
         } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          log.error(err instanceof Error ? err : new Error(message));
-          process.stderr.write(`Error: ${message}\n`);
+          const error = err instanceof Error ? err : new Error(String(err));
+          log.error(error);
+          process.stderr.write(`Error: ${error.message}\n`);
           process.exitCode = 1;
         }
       },

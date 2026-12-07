@@ -3,6 +3,10 @@ import { render } from 'ink';
 import { SelectEntry, SelectList, SelectRow } from './select.js';
 import { SearchSelect } from './search.js';
 
+// Render on stderr: stdout is captured by the `bet` shell function and must
+// only carry the selection. Ctrl+C is handled by the components as a cancel.
+const RENDER_OPTIONS = { stdout: process.stderr, exitOnCtrlC: false };
+
 export async function promptSelect<T>(
   items: SelectRow<T>[],
   options: { title?: string; maxRows?: number } = {}
@@ -22,9 +26,7 @@ export async function promptSelect<T>(
           resolve(undefined);
         }}
       />,
-      {
-        stdout: process.stderr,
-      }
+      RENDER_OPTIONS
     );
   });
 }
@@ -55,9 +57,7 @@ export async function promptSearch<T>(
           resolve(undefined);
         }}
       />,
-      {
-        stdout: process.stderr,
-      }
+      RENDER_OPTIONS
     );
   });
 }

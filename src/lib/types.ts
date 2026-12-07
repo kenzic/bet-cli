@@ -44,16 +44,7 @@ export type ProjectsConfig = {
   updatedAt?: string;
 };
 
-export type Config = {
-  version: number;
-  roots: RootConfig[];
-  editor?: string;
-  ignores?: string[];
-  ignoredPaths?: string[];
-  slugParentFolders?: string[];
-  projects: Record<string, Project>;
-  updatedAt?: string;
-};
+export type Config = AppConfig & ProjectsConfig;
 
 export type ProjectCandidate = {
   path: string;

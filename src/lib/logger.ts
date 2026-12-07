@@ -19,7 +19,7 @@ function parseLogLevel(): LogLevel {
   return "info";
 }
 
-let minLevelOrder: number = LEVEL_ORDER[parseLogLevel()];
+const minLevelOrder: number = LEVEL_ORDER[parseLogLevel()];
 let fileStream: fs.WriteStream | null = null;
 
 function ensureStream(): fs.WriteStream {
@@ -61,32 +61,28 @@ function write(level: LogLevel, message: string, stack?: string): void {
   }
 }
 
+function joinArgs(msg: string, args: unknown[]): string {
+  return args.length > 0 ? `${msg} ${args.map(String).join(" ")}` : msg;
+}
+
 export const log = {
   debug(msg: string, ...args: unknown[]): void {
-    const message = args.length > 0 ? `${msg} ${args.map(String).join(" ")}` : msg;
-    write("debug", message);
+    write("debug", joinArgs(msg, args));
   },
 
   info(msg: string, ...args: unknown[]): void {
-    const message = args.length > 0 ? `${msg} ${args.map(String).join(" ")}` : msg;
-    write("info", message);
+    write("info", joinArgs(msg, args));
   },
 
   warn(msg: string, ...args: unknown[]): void {
-    const message = args.length > 0 ? `${msg} ${args.map(String).join(" ")}` : msg;
-    write("warn", message);
+    write("warn", joinArgs(msg, args));
   },
 
   error(errOrMsg: Error | string, ...args: unknown[]): void {
     if (errOrMsg instanceof Error) {
-      const message = errOrMsg.message;
-      const stack = errOrMsg.stack;
-      write("error", message, stack);
+      write("error", errOrMsg.message, errOrMsg.stack);
       return;
     }
-    const message = args.length > 0
-      ? `${String(errOrMsg)} ${args.map(String).join(" ")}`
-      : String(errOrMsg);
-    write("error", message);
+    write("error", joinArgs(errOrMsg, args));
   },
 };
