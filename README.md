@@ -215,3 +215,9 @@ Run unit tests (Vitest):
 pnpm test
 pnpm test:coverage   # with coverage report
 ```
+
+Publish with `pnpm release`. It builds and tests before publishing, so it is safe even with `ignore-scripts=true`, which skips `prepublishOnly` and would otherwise ship whatever stale `dist/` is on disk:
+
+```sh
+pnpm release
+```
