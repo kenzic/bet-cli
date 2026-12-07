@@ -3,27 +3,20 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { bashScript, zshScript } from "../src/commands/completion.js";
 
+// Must match the slug printed by the stub in tests/fixtures/completion-bin/bet.
 const MALICIOUS_SLUG = "odd $(touch PWNED) `touch PWNED2` dir";
+const STUB_BIN = fileURLToPath(new URL("./fixtures/completion-bin", import.meta.url));
 
-describe("completion scripts", () => {
+// Spawns real shells, which can be slow when the whole suite runs in parallel.
+describe("completion scripts", { timeout: 20_000 }, () => {
   let dir: string;
 
   beforeAll(() => {
-    // A stub `bet` on PATH that lists slugs, honouring --prefix like the real CLI.
+    // Temp cwd, so any command substitution that slipped through would leave a file here.
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "bet-completion-"));
-    fs.mkdirSync(path.join(dir, "bin"));
-    fs.writeFileSync(
-      path.join(dir, "bin", "bet"),
-      [
-        "#!/bin/sh",
-        'prefix=""',
-        'if [ "$3" = "--prefix" ]; then prefix="$4"; fi',
-        `printf '%s\\n' 'api-server' 'jekyll-blog' '${MALICIOUS_SLUG}' | grep -i "^$prefix" || true`,
-      ].join("\n"),
-      { mode: 0o755 },
-    );
     fs.writeFileSync(path.join(dir, "bet.bash"), bashScript());
   });
 
@@ -42,7 +35,7 @@ describe("completion scripts", () => {
     const out = execFileSync("bash", ["-c", script], {
       cwd: dir,
       encoding: "utf8",
-      env: { ...process.env, PATH: `${path.join(dir, "bin")}:${process.env.PATH}` },
+      env: { ...process.env, PATH: `${STUB_BIN}:${process.env.PATH}` },
     });
     return out.split("\n").filter(Boolean);
   }
