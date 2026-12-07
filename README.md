@@ -42,14 +42,13 @@ If your `~/code` folder is chaos, **bet turns it into a map**. The same map an a
 - **You configure scan roots** (directories you keep projects under).
 - `bet update` scans those roots and builds an index.
 - Projects are detected using simple signals (today: folders containing **`.git`** and/or a **`README.md`**, with common build dirs ignored).
-- Commands like `list`, `search`, `info`, `path`, and `go` read that index.
 - Commands like `list`, `search`, `info`, `path`, `go`, and `edit` read that index.
 
 ## Install
 
 ### Install as a CLI (recommended)
 
-Requires **Node >= 20**.
+Requires **Node >= 22.12**.
 
 If/when this is published to npm, it’s intended to be installable as:
 
@@ -100,26 +99,28 @@ After that:
 - `bet go <slug>` will `cd` your current shell into the project
 - `bet list` / `bet search` can also “select and jump” in interactive mode
 
-**Project name autocompletion:** To complete project names (slugs) when using `bet go`, `bet path`, or `bet info`, add to your rc file:
+**Project name autocompletion:** To complete project names (slugs) when using `bet go`, `bet path`, `bet info`, or `bet edit`, add to your rc file:
 
 ```sh
 eval "$(bet completion zsh)"   # zsh
 eval "$(bet completion bash)"  # bash
 ```
 
-Then Tab-complete the slug argument after `bet go `, `bet path `, or `bet info `.
+Then Tab-complete the slug argument after `bet go `, `bet path `, `bet info `, or `bet edit `.
 
 ## Core commands
 
 - **`bet update`**: Scan configured roots and rebuild the project index.
   - **First-time setup**: `bet update --roots "$HOME/code,$HOME/work"`
-  - If you pass `--roots` when you already have roots in config, you will be warned and must confirm (or use `--force` when not in a TTY).
+  - If you pass `--roots` that differ from the roots already in config, you will be warned and must confirm (or use `--force` when not in a TTY). Re-passing the same roots does not prompt, and keeps their configured names.
   - **Optional**: `--cron [frequency]` — install a `crontab` entry that runs `bet update` on a schedule. Use Nm (1–59), Nh (1–24), or Nd (1–31), e.g. `--cron 5m`, `--cron 1h` (default if omitted), `--cron 2d`. Use `--cron 0` or `--cron false` to remove the cron. Cron stdout/stderr are appended to `~/.config/bet/cron-update.log`; structured logs go to the main log file (see [Logging](#logging)).
 - **`bet list`**: List indexed projects (interactive by default).
   - **`--plain`**: non-interactive output
   - **`--json`**: machine-readable output
   - **`--print`**: print selected path only
-- **`bet search <query>`**: Fuzzy-search projects (interactive when TTY).
+- **`bet search [query...]`**: Fuzzy-search projects (interactive when TTY). Multi-word queries are joined, e.g. `bet search payments api`.
+  - **`--plain`** / **`--json`**: non-interactive output, best match first
+  - **`--limit <n>`**: cap non-interactive results (default 50)
 - **`bet info <slug>`**: Show details/metadata for a project.
 - **`bet path <slug>`**: Print the absolute path for a project.
 - **`bet go <slug>`**: Jump to a project.
@@ -130,6 +131,11 @@ Then Tab-complete the slug argument after `bet go `, `bet path `, or `bet info `
   - Falls back to the system default app opener when `editor` is not set.
 - **`bet shell`**: Print the shell integration snippet (see above).
 - **`bet completion [bash|zsh]`**: Print shell completion script for project name autocompletion (see above).
+- **`bet skill`**: Print the AI agent skill (see [Use with AI agents](#use-with-ai-agents)).
+  - **`bet skill install`**: install it for Claude Code (`~/.claude/skills/bet/`)
+  - **`--project`**: install into `./.claude/skills/bet/` instead
+  - **`--dir <skills-dir>`**: install into `<skills-dir>/bet/` for other agents
+  - **`--force`**: overwrite an installed copy that differs from this version
 
 ## Config & data files
 
@@ -181,7 +187,16 @@ The skill codifies:
 - The **`bet list --json` schema** and ready-made `jq` recipes for dirty / recently modified / stale / grouped queries
 - **Slug rules** (including `slugParentFolders`) and common pitfalls
 
-To use it with Claude Code, drop the `skills/bet/` folder into a discovered skills directory (e.g. `~/.claude/skills/bet/`) — or import the skill into whichever harness your agent uses. Once loaded, `/bet` invokes it explicitly, and natural-language triggers in the description load it automatically.
+Install it for Claude Code with:
+
+```sh
+bet skill install             # for all your projects: ~/.claude/skills/bet/
+bet skill install --project   # for the current project only: ./.claude/skills/bet/
+```
+
+For other agents, install it into their skills directory with `bet skill install --dir <skills-dir>`, or print it with `bet skill` and load it however your harness expects. The skill comes from your installed version of bet, so re-run `bet skill install` after upgrading. If your installed copy differs (an older version, or local edits), it asks for `--force` before overwriting it.
+
+Once loaded, `/bet` invokes it explicitly, and natural-language triggers in the description load it automatically.
 
 This means an agent can navigate hundreds of projects on your machine using a few-line skill instead of spending tokens on directory listings, ad-hoc shell aliases, or hard-coded paths in its prompt.
 

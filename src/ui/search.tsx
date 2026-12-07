@@ -42,23 +42,24 @@ export function SearchSelect<T>({
       return;
     }
 
-    if (key.upArrow || input === 'k') {
+    // Arrow keys only: j/k must stay typeable since this is a text field.
+    if (key.upArrow) {
       setCursor((prev) => (prev - 1 + items.length) % Math.max(items.length, 1));
       return;
     }
 
-    if (key.downArrow || input === 'j') {
+    if (key.downArrow) {
       setCursor((prev) => (prev + 1) % Math.max(items.length, 1));
       return;
     }
 
-    if (input === '\b' || input === '\x7f') {
+    if (key.backspace || key.delete) {
       setQuery((prev) => prev.slice(0, -1));
       setCursor(0);
       return;
     }
 
-    if (input) {
+    if (input && !key.ctrl && !key.meta) {
       setQuery((prev) => prev + input);
       setCursor(0);
     }
@@ -130,7 +131,7 @@ export function SearchSelect<T>({
       <Box marginTop={1} flexDirection="row">
         <Text color="yellow">Type to filter</Text>
         <Text color="gray"> · </Text>
-        <Text color="yellow">↑/↓ or j/k</Text>
+        <Text color="yellow">↑/↓</Text>
         <Text color="gray"> · </Text>
         <Text color="green">Enter</Text>
         <Text color="gray"> to select · </Text>

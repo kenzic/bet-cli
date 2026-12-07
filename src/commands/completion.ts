@@ -1,46 +1,47 @@
 import { Command } from "commander";
 import { getProjectSlugs } from "../lib/completion.js";
 
-const SLUG_COMMANDS = ["go", "path", "info"];
-const SUBCOMMANDS = [
-  "update",
-  "list",
-  "search",
-  "info",
-  "go",
-  "path",
-  "shell",
-  "completion",
-  "ignore",
+/** Subcommands offered at the first position, with zsh descriptions. */
+const SUBCOMMANDS: [name: string, description: string][] = [
+  ["update", "Scan roots and rebuild project index"],
+  ["list", "List projects"],
+  ["search", "Fuzzy-search projects"],
+  ["info", "Show project details"],
+  ["go", "Jump to a project"],
+  ["edit", "Open a project in your editor"],
+  ["path", "Print project path"],
+  ["shell", "Print shell integration"],
+  ["completion", "Print shell completion script"],
+  ["skill", "Print or install the AI agent skill"],
+  ["ignore", "Manage ignored project paths"],
 ];
 
-function zshScript(): string {
-  const slugCommandsPattern = SLUG_COMMANDS.join("|");
+/** Subcommands whose first argument is a project slug. */
+const SLUG_COMMANDS = ["go", "path", "info", "edit"];
+
+export function zshScript(): string {
+  const subcommands = SUBCOMMANDS.map(
+    ([name, description]) => `    '${name}:${description}'`,
+  ).join("\n");
   return `#compdef bet
 _bet() {
-  local -a subcommands
+  local -a subcommands slug_commands
   subcommands=(
-    'update:Scan roots and rebuild project index'
-    'list:List projects'
-    'search:Fuzzy-search projects'
-    'info:Show project details'
-    'go:Jump to a project'
-    'path:Print project path'
-    'shell:Print shell integration'
-    'completion:Print shell completion script'
-    'ignore:Manage ignored project paths'
+${subcommands}
   )
+  slug_commands=(${SLUG_COMMANDS.join(" ")})
 
   if (( CURRENT == 2 )); then
     _describe 'bet commands' subcommands
     return
   fi
 
-  if [[ "${slugCommandsPattern}" == *"\$words[2]"* ]]; then
+  if (( \${slug_commands[(Ie)\$words[2]]} )); then
     if (( CURRENT == 3 )); then
-      local -a slugs
-      slugs=(\$(command bet completion --list 2>/dev/null))
-      _describe 'project' slugs
+      local -a slugs expl
+      # One slug per line; (f) splits on newlines only, so nothing is expanded.
+      slugs=(\${(f)"\$(command bet completion --list 2>/dev/null)"})
+      _wanted projects expl 'project' compadd -a slugs
     fi
     return
   fi
@@ -51,27 +52,28 @@ compdef _bet bet
 `;
 }
 
-function bashScript(): string {
-  const subcommandsList = SUBCOMMANDS.join(" ");
-  const cw = "COMP_WORDS";
-  const cc = "COMP_CWORD";
-  const dollar = "$";
+export function bashScript(): string {
+  const subcommands = SUBCOMMANDS.map(([name]) => name).join(" ");
   return `_bet_completions() {
-  local cur="${dollar}{${cw}[${cc}]}"
+  local cur="\${COMP_WORDS[COMP_CWORD]}"
 
-  if (( ${cc} == 1 )); then
-    COMPREPLY=(\$(compgen -W "${subcommandsList}" -- "${dollar}cur"))
+  if (( COMP_CWORD == 1 )); then
+    COMPREPLY=(\$(compgen -W "${subcommands}" -- "\$cur"))
     return
   fi
 
-  local cmd="${dollar}{${cw}[1]}"
-  if [[ "${dollar}cmd" == "go" || "${dollar}cmd" == "path" || "${dollar}cmd" == "info" ]]; then
-    if (( ${cc} == 2 )); then
-      local slugs
-      slugs=\$(command bet completion --list 2>/dev/null)
-      COMPREPLY=(\$(compgen -W "${dollar}slugs" -- "${dollar}cur"))
-    fi
-  fi
+  case "\${COMP_WORDS[1]}" in
+    ${SLUG_COMMANDS.join("|")})
+      if (( COMP_CWORD == 2 )); then
+        # Read slugs line by line: compgen -W would shell-expand them.
+        local slug
+        COMPREPLY=()
+        while IFS= read -r slug; do
+          COMPREPLY+=("\$slug")
+        done < <(command bet completion --list --prefix "\$cur" 2>/dev/null)
+      fi
+      ;;
+  esac
 }
 complete -F _bet_completions bet
 `;

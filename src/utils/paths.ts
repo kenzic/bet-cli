@@ -16,5 +16,11 @@ export function normalizeAbsolute(inputPath: string): string {
 
 export function isSubpath(child: string, parent: string): boolean {
   const rel = path.relative(parent, child);
-  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+  // Check for a ".." segment, not a ".." prefix: "..cache" is a valid child dir.
+  return (
+    rel !== '' &&
+    rel !== '..' &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel)
+  );
 }

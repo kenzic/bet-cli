@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { getConfigPath } from "./config.js";
+import { shellQuote } from "../utils/shell.js";
 
 const CRON_MARKER = "# bet:update";
 const WRAPPER_SCRIPT_NAME = "bet-update-cron.sh";
@@ -84,6 +85,59 @@ export type InstallUpdateCronOptions = {
   schedule: string;
 };
 
+function readCrontab(): string {
+  const result = spawnSync("crontab", ["-l"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.error) {
+    throw new Error(`crontab -l failed: ${result.error.message}`);
+  }
+  if (result.status === 0) return result.stdout ?? "";
+  // A user without a crontab yet is not an error.
+  if (!result.stderr || result.stderr.includes("no crontab")) return "";
+  throw new Error(`crontab -l failed: ${result.stderr}`);
+}
+
+function writeCrontab(content: string, action: string): void {
+  const result = spawnSync("crontab", ["-"], {
+    encoding: "utf8",
+    input: content,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  if (result.status !== 0) {
+    const err =
+      result.stderr || result.stdout || result.error?.message || "unknown";
+    throw new Error(`crontab ${action} failed: ${err}`);
+  }
+}
+
+/**
+ * Removes the bet block (marker line plus the schedule line after it) and,
+ * when `replacement` is given, puts it where the first block was, or at the end.
+ */
+function replaceBetBlock(crontab: string, replacement?: string): string {
+  const lines = crontab.split("\n");
+  const out: string[] = [];
+  let placed = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] !== CRON_MARKER) {
+      out.push(lines[i]);
+      continue;
+    }
+    i++; // skip the schedule line that follows the marker
+    if (replacement && !placed) {
+      out.push(replacement);
+      placed = true;
+    }
+  }
+  const body = out.join("\n").trimEnd();
+  if (replacement && !placed) {
+    return (body ? `${body}\n${replacement}` : replacement) + "\n";
+  }
+  return body ? body + "\n" : "";
+}
+
 /**
  * Writes a wrapper script and installs/updates a per-user crontab entry
  * so that `bet update` runs at the given schedule. Idempotent: re-running
@@ -95,8 +149,7 @@ export async function installUpdateCron(
   options: InstallUpdateCronOptions,
 ): Promise<{ wrapperPath: string; logPath: string }> {
   const { nodePath, entryScriptPath, schedule } = options;
-  const parsed = parseCronSchedule(schedule);
-  const cronExpression = scheduleToCronExpression(parsed);
+  const cronExpression = scheduleToCronExpression(parseCronSchedule(schedule));
 
   const configDir = path.dirname(getConfigPath());
   await fs.mkdir(configDir, { recursive: true });
@@ -106,68 +159,14 @@ export async function installUpdateCron(
 
   const scriptBody = [
     "#!/bin/sh",
-    `"${nodePath}" "${entryScriptPath}" update >> "${logPath}" 2>&1`,
+    `${shellQuote(nodePath)} ${shellQuote(entryScriptPath)} update >> ${shellQuote(logPath)} 2>&1`,
   ].join("\n");
 
   await fs.writeFile(wrapperPath, scriptBody + "\n", "utf8");
   await fs.chmod(wrapperPath, 0o755);
 
-  const scheduleLine = `${cronExpression} ${wrapperPath}`;
-  const betBlock = [CRON_MARKER, scheduleLine].join("\n");
-
-  const crontabL = spawnSync("crontab", ["-l"], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
-  let existingCrontab = "";
-  if (crontabL.status === 0 && crontabL.stdout) {
-    existingCrontab = crontabL.stdout;
-  }
-  if (crontabL.status !== 0 && crontabL.stderr && !crontabL.stderr.includes("no crontab")) {
-    throw new Error(`crontab -l failed: ${crontabL.stderr}`);
-  }
-
-  const lines = existingCrontab.split("\n");
-  const out: string[] = [];
-  let skipNext = false;
-  let betBlockReplaced = false;
-
-  for (const line of lines) {
-    if (skipNext) {
-      skipNext = false;
-      continue;
-    }
-    if (line === CRON_MARKER) {
-      if (!betBlockReplaced) {
-        out.push(betBlock);
-        betBlockReplaced = true;
-      }
-      skipNext = true;
-      continue;
-    }
-    out.push(line);
-  }
-
-  if (!betBlockReplaced) {
-    if (out.length > 0 && !out[out.length - 1].endsWith("\n") && out[out.length - 1] !== "") {
-      out.push("");
-    }
-    out.push(betBlock);
-  }
-
-  const newCrontab = out.join("\n").replace(/\n*$/, "") + "\n";
-
-  const crontabWrite = spawnSync("crontab", ["-"], {
-    encoding: "utf8",
-    input: newCrontab,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-
-  if (crontabWrite.status !== 0) {
-    const err = crontabWrite.stderr || crontabWrite.stdout || "unknown";
-    throw new Error(`crontab install failed: ${err}`);
-  }
+  const betBlock = `${CRON_MARKER}\n${cronExpression} ${shellQuote(wrapperPath)}`;
+  writeCrontab(replaceBetBlock(readCrontab(), betBlock), "install");
 
   return { wrapperPath, logPath };
 }
@@ -176,52 +175,12 @@ export async function installUpdateCron(
  * Removes the bet update cron entry from the user's crontab (if present).
  */
 export async function uninstallUpdateCron(): Promise<void> {
-  const crontabL = spawnSync("crontab", ["-l"], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
-  let existingCrontab = "";
-  if (crontabL.status === 0 && crontabL.stdout) {
-    existingCrontab = crontabL.stdout;
-  }
-  if (crontabL.status !== 0 && crontabL.stderr && !crontabL.stderr.includes("no crontab")) {
-    throw new Error(`crontab -l failed: ${crontabL.stderr}`);
-  }
-
-  const lines = existingCrontab.split("\n");
-  const out: string[] = [];
-  let skipNext = false;
-
-  for (const line of lines) {
-    if (skipNext) {
-      skipNext = false;
-      continue;
-    }
-    if (line === CRON_MARKER) {
-      skipNext = true;
-      continue;
-    }
-    out.push(line);
-  }
-
-  const newCrontab = out.length > 0 ? out.join("\n").replace(/\n*$/, "") + "\n" : "";
-
+  const newCrontab = replaceBetBlock(readCrontab());
   if (newCrontab === "") {
     spawnSync("crontab", ["-r"], { stdio: "pipe" });
     return;
   }
-
-  const crontabWrite = spawnSync("crontab", ["-"], {
-    encoding: "utf8",
-    input: newCrontab,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-
-  if (crontabWrite.status !== 0) {
-    const err = crontabWrite.stderr || crontabWrite.stdout || "unknown";
-    throw new Error(`crontab update failed: ${err}`);
-  }
+  writeCrontab(newCrontab, "update");
 }
 
 /**

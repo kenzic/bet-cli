@@ -269,6 +269,55 @@ describe("config", () => {
     });
   });
 
+  describe("readConfig error handling", () => {
+    function mockFiles(files: Record<string, string | Error>): void {
+      vi.mocked(fs.readFile).mockImplementation(((p: string) => {
+        const value = files[p];
+        if (value instanceof Error) return Promise.reject(value);
+        if (value === undefined) {
+          return Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+        }
+        return Promise.resolve(value);
+      }) as typeof fs.readFile);
+    }
+
+    it("returns defaults when config files do not exist", async () => {
+      mockFiles({});
+      const config = await readConfig();
+      expect(config).toEqual({ version: 1, roots: [], projects: {} });
+    });
+
+    it("treats an empty config file as missing", async () => {
+      mockFiles({ [getConfigPath()]: "  \n", [getProjectsPath()]: "" });
+      const config = await readConfig();
+      expect(config).toEqual({ version: 1, roots: [], projects: {} });
+    });
+
+    it("throws on malformed config.json instead of silently using defaults", async () => {
+      mockFiles({ [getConfigPath()]: '{ "roots": [ "/code", ] }' });
+      await expect(readConfig()).rejects.toThrow(/Could not parse .*config\.json/);
+    });
+
+    it("throws on malformed projects.json", async () => {
+      mockFiles({ [getProjectsPath()]: "{ not json" });
+      await expect(readConfig()).rejects.toThrow(/Could not parse .*projects\.json/);
+    });
+
+    it("throws when the config is not a JSON object", async () => {
+      mockFiles({ [getConfigPath()]: "null" });
+      await expect(readConfig()).rejects.toThrow(/Expected a JSON object/);
+    });
+
+    it("rethrows read errors other than ENOENT", async () => {
+      mockFiles({
+        [getConfigPath()]: Object.assign(new Error("EACCES: permission denied"), {
+          code: "EACCES",
+        }),
+      });
+      await expect(readConfig()).rejects.toThrow(/EACCES/);
+    });
+  });
+
   describe("getEffectiveIgnores", () => {
     it("returns DEFAULT_IGNORES when config has no ignores", () => {
       expect(getEffectiveIgnores({})).toEqual(DEFAULT_IGNORES);

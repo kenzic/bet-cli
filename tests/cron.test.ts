@@ -185,6 +185,55 @@ describe("cron", () => {
     });
   });
 
+  describe("installUpdateCron quoting (mocked)", () => {
+    it("quotes paths with spaces in the crontab line and wrapper script", async () => {
+      const spacedDir = path.join("/tmp", "My Config", "bet");
+      vi.mocked(getConfigPath).mockReturnValue(path.join(spacedDir, "config.json"));
+      vi.mocked(fs.mkdir).mockResolvedValue(undefined);
+      vi.mocked(fs.writeFile).mockResolvedValue(undefined);
+      vi.mocked(fs.chmod).mockResolvedValue(undefined);
+
+      let writtenCrontab = "";
+      vi.mocked(spawnSync).mockImplementation((cmd, args, opts) => {
+        if (args?.[0] === "-l") {
+          return { status: 1, stdout: "", stderr: "crontab: no crontab for user", output: [] } as ReturnType<typeof spawnSync>;
+        }
+        writtenCrontab = (opts?.input as string) ?? "";
+        return { status: 0, stdout: "", stderr: "", output: [] } as ReturnType<typeof spawnSync>;
+      });
+
+      await installUpdateCron({
+        nodePath: "/opt/node js/bin/node",
+        entryScriptPath: "/usr/lib/bet/dist/index.js",
+        schedule: "1h",
+      });
+
+      const wrapperPath = path.join(spacedDir, "bet-update-cron.sh");
+      expect(writtenCrontab).toBe(`# bet:update\n0 */1 * * * '${wrapperPath}'\n`);
+
+      const script = String(
+        vi.mocked(fs.writeFile).mock.calls.find((c) => c[0] === wrapperPath)?.[1],
+      );
+      expect(script).toContain(
+        `'/opt/node js/bin/node' '/usr/lib/bet/dist/index.js' update >> '${path.join(spacedDir, "cron-update.log")}' 2>&1`,
+      );
+    });
+
+    it("surfaces a clear error when crontab cannot be run", async () => {
+      vi.mocked(spawnSync).mockReturnValue({
+        status: null,
+        stdout: null,
+        stderr: null,
+        output: [],
+        error: Object.assign(new Error("spawnSync crontab ENOENT"), { code: "ENOENT" }),
+      } as unknown as ReturnType<typeof spawnSync>);
+
+      await expect(
+        installUpdateCron({ nodePath: "/n", entryScriptPath: "/e", schedule: "1h" }),
+      ).rejects.toThrow(/crontab -l failed: spawnSync crontab ENOENT/);
+    });
+  });
+
   describe("uninstallUpdateCron (mocked)", () => {
     beforeEach(() => {
       vi.mocked(spawnSync).mockReset();

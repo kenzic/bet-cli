@@ -1,6 +1,28 @@
-import { describe, it, expect } from "vitest";
-import { willOverrideRoots, projectSlug, DEFAULT_SLUG_PARENT_FOLDERS } from "../src/commands/update.js";
-import type { RootConfig } from "../src/lib/types.js";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import path from "node:path";
+import { Command } from "commander";
+import {
+  willOverrideRoots,
+  projectSlug,
+  registerUpdate,
+  DEFAULT_SLUG_PARENT_FOLDERS,
+} from "../src/commands/update.js";
+import * as config from "../src/lib/config.js";
+import { scanRoots } from "../src/lib/scan.js";
+import type { Config, RootConfig } from "../src/lib/types.js";
+
+vi.mock("../src/lib/config.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/config.js")>()),
+  readConfig: vi.fn(),
+  writeConfig: vi.fn(),
+}));
+vi.mock("../src/lib/scan.js", () => ({ scanRoots: vi.fn() }));
+vi.mock("../src/lib/metadata.js", () => ({
+  computeMetadata: vi.fn(async () => ({ lastIndexedAt: "2026-01-01T00:00:00.000Z" })),
+}));
+vi.mock("../src/lib/logger.js", () => ({
+  log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
 
 const root = (path: string, name: string): RootConfig => ({ path, name });
 
@@ -26,6 +48,20 @@ describe("update", () => {
     it("returns false when neither provided nor config roots", () => {
       expect(willOverrideRoots(undefined, [])).toBe(false);
     });
+
+    it("returns false when --roots matches configured roots in any order", () => {
+      expect(
+        willOverrideRoots(
+          [root("/b", "b"), root("/a", "a")],
+          [root("/a", "a"), root("/b", "custom")],
+        ),
+      ).toBe(false);
+    });
+
+    it("returns true when --roots is a subset or superset of configured roots", () => {
+      expect(willOverrideRoots([root("/a", "a")], [root("/a", "a"), root("/b", "b")])).toBe(true);
+      expect(willOverrideRoots([root("/a", "a"), root("/b", "b")], [root("/a", "a")])).toBe(true);
+    });
   });
 
   describe("projectSlug", () => {
@@ -44,6 +80,79 @@ describe("update", () => {
       expect(projectSlug("/code/my-api/lib", custom)).toBe("my-api");
       expect(projectSlug("/code/my-api/src", custom)).toBe("src");
       expect(projectSlug("/code/my-api/app", custom)).toBe("app");
+    });
+  });
+
+  describe("update command", () => {
+    const codeRoot = path.resolve("/code");
+    const projectPath = path.join(codeRoot, "api");
+
+    beforeEach(() => {
+      process.exitCode = undefined;
+      vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      vi.mocked(scanRoots).mockResolvedValue([
+        { path: projectPath, root: codeRoot, hasGit: true, hasReadme: false },
+      ]);
+    });
+
+    async function runUpdate(args: string[]): Promise<Config> {
+      const program = new Command();
+      registerUpdate(program);
+      await program.parseAsync(["node", "bet", "update", ...args]);
+      expect(config.writeConfig).toHaveBeenCalledTimes(1);
+      return vi.mocked(config.writeConfig).mock.calls[0][0];
+    }
+
+    it("preserves editor and other settings when rewriting the config", async () => {
+      vi.mocked(config.readConfig).mockResolvedValue({
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        editor: "code -n",
+        ignores: ["**/tmp/**"],
+        ignoredPaths: [path.join(codeRoot, "old")],
+        slugParentFolders: ["src"],
+        projects: {
+          [projectPath]: {
+            id: projectPath,
+            slug: "api",
+            name: "api",
+            path: projectPath,
+            root: codeRoot,
+            rootName: "work",
+            hasGit: true,
+            hasReadme: false,
+            auto: { lastIndexedAt: "2020-01-01T00:00:00.000Z" },
+            user: { tags: ["backend"], onEnter: "nvm use" },
+          },
+        },
+      });
+
+      const written = await runUpdate([]);
+
+      expect(written.editor).toBe("code -n");
+      expect(written.ignores).toEqual(["**/tmp/**"]);
+      expect(written.ignoredPaths).toEqual([path.join(codeRoot, "old")]);
+      expect(written.slugParentFolders).toEqual(["src"]);
+      expect(written.projects[projectPath].user).toEqual({
+        tags: ["backend"],
+        onEnter: "nvm use",
+      });
+      expect(written.projects[projectPath].rootName).toBe("work");
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("keeps configured root names when --roots repeats them, without prompting", async () => {
+      vi.mocked(config.readConfig).mockResolvedValue({
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        projects: {},
+      });
+
+      const written = await runUpdate(["--roots", codeRoot]);
+
+      expect(written.roots).toEqual([{ path: codeRoot, name: "work" }]);
+      expect(process.exitCode).toBeUndefined();
     });
   });
 });
