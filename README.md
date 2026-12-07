@@ -131,6 +131,11 @@ Then Tab-complete the slug argument after `bet go `, `bet path `, `bet info `, o
   - Falls back to the system default app opener when `editor` is not set.
 - **`bet shell`**: Print the shell integration snippet (see above).
 - **`bet completion [bash|zsh]`**: Print shell completion script for project name autocompletion (see above).
+- **`bet skill`**: Print the AI agent skill (see [Use with AI agents](#use-with-ai-agents)).
+  - **`bet skill install`**: install it for Claude Code (`~/.claude/skills/bet/`)
+  - **`--project`**: install into `./.claude/skills/bet/` instead
+  - **`--dir <skills-dir>`**: install into `<skills-dir>/bet/` for other agents
+  - **`--force`**: overwrite an installed copy that differs from this version
 
 ## Config & data files
 
@@ -182,7 +187,16 @@ The skill codifies:
 - The **`bet list --json` schema** and ready-made `jq` recipes for dirty / recently modified / stale / grouped queries
 - **Slug rules** (including `slugParentFolders`) and common pitfalls
 
-To use it with Claude Code, drop the `skills/bet/` folder into a discovered skills directory (e.g. `~/.claude/skills/bet/`) — or import the skill into whichever harness your agent uses. Once loaded, `/bet` invokes it explicitly, and natural-language triggers in the description load it automatically.
+Install it for Claude Code with:
+
+```sh
+bet skill install             # for all your projects: ~/.claude/skills/bet/
+bet skill install --project   # for the current project only: ./.claude/skills/bet/
+```
+
+For other agents, install it into their skills directory with `bet skill install --dir <skills-dir>`, or print it with `bet skill` and load it however your harness expects. The skill comes from your installed version of bet, so re-run `bet skill install` after upgrading. If your installed copy differs (an older version, or local edits), it asks for `--force` before overwriting it.
+
+Once loaded, `/bet` invokes it explicitly, and natural-language triggers in the description load it automatically.
 
 This means an agent can navigate hundreds of projects on your machine using a few-line skill instead of spending tokens on directory listings, ad-hoc shell aliases, or hard-coded paths in its prompt.
 
