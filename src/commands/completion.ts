@@ -90,11 +90,15 @@ ${nestedCases((names) => `COMPREPLY=(\$(compgen -W "${names}" -- "\$cur")); retu
     ${SLUG_COMMANDS.join("|")})
       if (( COMP_CWORD == 2 )); then
         # Read slugs line by line: compgen -W would shell-expand them.
+        # Bash inserts a completion as typed text, so each name is quoted
+        # with printf %q: a folder called "a\$(cmd) b" lands on the command
+        # line as one literal word instead of running cmd on Enter.
+        # The prefix is matched without the backslashes such quoting adds.
         local slug
         COMPREPLY=()
         while IFS= read -r slug; do
-          COMPREPLY+=("\$slug")
-        done < <(command bet completion --list --prefix "\$cur" 2>/dev/null)
+          COMPREPLY+=("\$(printf '%q' "\$slug")")
+        done < <(command bet completion --list --prefix "\${cur//\\\\/}" --shell bash 2>/dev/null)
       fi
       ;;
   esac
@@ -103,22 +107,46 @@ complete -F _bet_completions bet
 `;
 }
 
+/** Names bash can insert unquoted without expanding or splitting them. */
+const SAFE_UNQUOTED = /^[A-Za-z0-9._@+:,-]+$/;
+
+/**
+ * The bash script printed by bet 0.4.0 and 0.4.1 inserts names unquoted, and
+ * a shell that already loaded it keeps it until it restarts. That script is
+ * the only caller passing --prefix without --shell, so it is offered only
+ * names that are safe unquoted. zsh quotes names itself and never sends
+ * --prefix; the current bash script sends --shell.
+ */
+function isLegacyBashRequest(options: {
+  prefix?: string;
+  shell?: string;
+}): boolean {
+  return options.prefix !== undefined && options.shell === undefined;
+}
+
 export function registerCompletion(program: Command): void {
   program
     .command("completion [shell]")
     .description("Print shell completion script for project name autocompletion")
     .option("--list", "Print project slugs only (for use by completion script)")
     .option("--prefix <prefix>", "Filter slugs by prefix")
+    .option(
+      "--shell <shell>",
+      "With --list: the shell inserting the names, which quotes them itself",
+    )
     .action(
       async (
         shell: string | undefined,
-        options: { list?: boolean; prefix?: string },
+        options: { list?: boolean; prefix?: string; shell?: string },
       ) => {
         if (options.list) {
           let slugs = await getProjectSlugs();
           if (options.prefix?.length) {
             const p = options.prefix.toLowerCase();
             slugs = slugs.filter((s) => s.toLowerCase().startsWith(p));
+          }
+          if (isLegacyBashRequest(options)) {
+            slugs = slugs.filter((s) => SAFE_UNQUOTED.test(s));
           }
           for (const slug of slugs) {
             process.stdout.write(`${slug}\n`);
