@@ -128,7 +128,8 @@ Then Tab-complete the slug argument after `bet go `, `bet path `, `bet info `, o
   - **`--print`**: print selected path only (no shell `cd`)
   - **`--no-enter`**: do not run the project’s `onEnter` hook (if configured)
 - **`bet edit <slug>`**: Open a project in your editor.
-  - Uses `editor` from `config.json`, then `$VISUAL`, then `$EDITOR`, then the system default app opener.
+  - Uses `editor` from `config.json`, then `$VISUAL`, then `$EDITOR`.
+  - With none of them set, the project folder is shown in Finder (macOS) or the file manager (Linux). It is revealed, never opened, so a folder named like an application is not launched. On Windows an editor must be configured.
   - Terminal editors such as `vim` or `nano` open in the current terminal; GUI editors such as `code` open their own window.
 - **`bet shell`**: Print the shell integration snippet (see above).
 - **`bet completion [bash|zsh]`**: Print shell completion script for project name autocompletion (see above).

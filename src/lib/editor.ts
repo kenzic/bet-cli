@@ -71,16 +71,28 @@ export function parseEditorCommand(editor: string): LaunchCommand {
   return { command, args };
 }
 
-export function getSystemOpenCommand(
+export const NO_EDITOR_MESSAGE =
+  'No editor configured. Set "editor" in config.json, or $VISUAL or $EDITOR.';
+
+/**
+ * What `bet edit` runs when no editor is configured: show the project folder
+ * in the file manager. The folder is never *opened*, because its name is not
+ * something the user chose: macOS launches a folder called `*.app` as an
+ * application when it is opened.
+ *
+ * Returns undefined where there is no safe way to do this. On Windows the
+ * usual `cmd /c start` re-parses the path as a command line.
+ */
+export function getRevealCommand(
   targetPath: string,
   platform: NodeJS.Platform = process.platform,
-): LaunchCommand {
+): LaunchCommand | undefined {
   if (platform === "darwin") {
-    return { command: "open", args: [targetPath] };
+    return { command: "open", args: ["-R", targetPath] };
   }
 
   if (platform === "win32") {
-    return { command: "cmd", args: ["/c", "start", "", targetPath] };
+    return undefined;
   }
 
   return { command: "xdg-open", args: [targetPath] };
@@ -146,6 +158,7 @@ export async function openProjectInEditor(
   projectPath: string,
   configuredEditor?: string,
   env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<void> {
   const preferredEditor = configuredEditor?.trim() || getEnvEditor(env);
   if (preferredEditor) {
@@ -154,6 +167,9 @@ export async function openProjectInEditor(
     return;
   }
 
-  const fallback = getSystemOpenCommand(projectPath);
+  const fallback = getRevealCommand(projectPath, platform);
+  if (!fallback) {
+    throw new Error(NO_EDITOR_MESSAGE);
+  }
   await runEditor(fallback.command, fallback.args);
 }
