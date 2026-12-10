@@ -176,7 +176,7 @@ bet stores its data in:
 - **slugParentFolders** (optional): In `config.json`, an array of folder names. When a discovered project path ends in one of these (e.g. `src` or `app`), the project slug is taken from the parent directory name instead. Default in code is `["src", "app"]` when the key is not set.
 - **Project index**: `projects.json`
 
-These are plain JSON files—easy to inspect, back up, or edit.
+These are plain JSON files—easy to inspect, back up, or edit. The directory and the files in it are readable by your user only, since the index lists every project path on the machine.
 
 ### Logging
 

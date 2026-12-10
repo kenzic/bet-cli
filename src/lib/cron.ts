@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { getConfigPath } from "./config.js";
+import { ensureConfigDir } from "./config.js";
 import { shellQuote } from "../utils/shell.js";
 
 const CRON_MARKER = "# bet:update";
@@ -151,8 +151,7 @@ export async function installUpdateCron(
   const { nodePath, entryScriptPath, schedule } = options;
   const cronExpression = scheduleToCronExpression(parseCronSchedule(schedule));
 
-  const configDir = path.dirname(getConfigPath());
-  await fs.mkdir(configDir, { recursive: true });
+  const configDir = await ensureConfigDir();
 
   const wrapperPath = path.join(configDir, WRAPPER_SCRIPT_NAME);
   const logPath = path.join(configDir, LOG_FILE_NAME);
@@ -162,8 +161,9 @@ export async function installUpdateCron(
     `${shellQuote(nodePath)} ${shellQuote(entryScriptPath)} update >> ${shellQuote(logPath)} 2>&1`,
   ].join("\n");
 
+  // cron runs it as this user; nobody else needs to read or run it.
   await fs.writeFile(wrapperPath, scriptBody + "\n", "utf8");
-  await fs.chmod(wrapperPath, 0o755);
+  await fs.chmod(wrapperPath, 0o700);
 
   const betBlock = `${CRON_MARKER}\n${cronExpression} ${shellQuote(wrapperPath)}`;
   writeCrontab(replaceBetBlock(readCrontab(), betBlock), "install");

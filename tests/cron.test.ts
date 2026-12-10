@@ -11,9 +11,14 @@ import {
 } from "../src/lib/cron.js";
 import { getConfigPath } from "../src/lib/config.js";
 
-vi.mock("../src/lib/config.js", () => ({
-  getConfigPath: vi.fn(() => path.join("/tmp", "bet-cron-test", "config.json")),
-}));
+vi.mock("../src/lib/config.js", () => {
+  const getConfigPath = vi.fn(() => path.join("/tmp", "bet-cron-test", "config.json"));
+  return {
+    getConfigPath,
+    // The real one also creates the directory; here it only names it.
+    ensureConfigDir: vi.fn(async () => path.dirname(getConfigPath())),
+  };
+});
 
 vi.mock("node:fs/promises", () => ({
   default: {
@@ -217,6 +222,8 @@ describe("cron", () => {
       expect(script).toContain(
         `'/opt/node js/bin/node' '/usr/lib/bet/dist/index.js' update >> '${path.join(spacedDir, "cron-update.log")}' 2>&1`,
       );
+      // Run by cron as this user only.
+      expect(fs.chmod).toHaveBeenCalledWith(wrapperPath, 0o700);
     });
 
     it("surfaces a clear error when crontab cannot be run", async () => {
