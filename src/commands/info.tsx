@@ -5,6 +5,10 @@ import { renderToString, Box, Text } from "ink";
 import { getDirtyStatus, isInsideGitRepo } from "../lib/git.js";
 import { isPathTrusted } from "../lib/trust.js";
 import { shellQuote } from "../utils/shell.js";
+import {
+  stripControlCharacters as clean,
+  toOutputJson,
+} from "../utils/terminal.js";
 import { formatDate } from "../utils/format.js";
 import { pickProjectBySlug } from "../ui/pick-project.js";
 import { readReadmeContent } from "../lib/readme.js";
@@ -48,8 +52,7 @@ export function registerInfo(program: Command): void {
         const { project, config } = picked;
 
         if (options.json) {
-          process.stdout.write(JSON.stringify(project, null, 2));
-          process.stdout.write("\n");
+          process.stdout.write(`${toOutputJson(project)}\n`);
           return;
         }
 
@@ -197,11 +200,17 @@ export function registerInfo(program: Command): void {
           return;
         }
 
-        process.stdout.write(`${chalk.bold(project.slug)}\n`);
-        process.stdout.write(`${chalk.dim(project.path)}\n\n`);
+        // Plain text goes to the terminal as it is, so everything that comes
+        // from the project folder (names, README text) is cleaned first.
+        process.stdout.write(`${chalk.bold(clean(project.slug))}\n`);
+        process.stdout.write(`${chalk.dim(clean(project.path))}\n\n`);
 
-        process.stdout.write(`${chalk.bold("Root:")} ${project.rootName}\n`);
-        process.stdout.write(`${chalk.bold("Root path:")} ${project.root}\n`);
+        process.stdout.write(
+          `${chalk.bold("Root:")} ${clean(project.rootName)}\n`,
+        );
+        process.stdout.write(
+          `${chalk.bold("Root path:")} ${clean(project.root)}\n`,
+        );
         process.stdout.write(
           `${chalk.bold("Git:")} ${hasGit ? "yes" : "no"}\n`,
         );
@@ -214,7 +223,9 @@ export function registerInfo(program: Command): void {
             ? ((await readReadmeContent(project.path, { full: true })) ??
               description)
             : description;
-        process.stdout.write(`${chalk.bold("Description:")} ${descToShow}\n`);
+        process.stdout.write(
+          `${chalk.bold("Description:")} ${clean(descToShow)}\n`,
+        );
         process.stdout.write(
           `${chalk.bold("Started:")} ${formatDate(project.auto.startedAt)}\n`,
         );
@@ -225,18 +236,18 @@ export function registerInfo(program: Command): void {
           `${chalk.bold("Last indexed:")} ${formatDate(project.auto.lastIndexedAt)}\n`,
         );
         process.stdout.write(
-          `${chalk.bold("Dirty:")} ${dirtyLabel}${gitSkipped ? ` (folder not trusted; if it is yours: ${trustCommand})` : ""}\n`,
+          `${chalk.bold("Dirty:")} ${dirtyLabel}${gitSkipped ? ` (folder not trusted; if it is yours: ${clean(trustCommand)})` : ""}\n`,
         );
 
         if (project.user?.tags?.length) {
           process.stdout.write(
-            `${chalk.bold("Tags:")} ${project.user.tags.join(", ")}\n`,
+            `${chalk.bold("Tags:")} ${clean(project.user.tags.join(", "))}\n`,
           );
         }
 
         if (project.user?.onEnter) {
           process.stdout.write(
-            `${chalk.bold("On enter:")} ${project.user.onEnter}\n`,
+            `${chalk.bold("On enter:")} ${clean(project.user.onEnter)}\n`,
           );
         }
       },

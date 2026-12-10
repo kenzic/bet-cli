@@ -2,6 +2,7 @@ import fs, { constants as fsConstants } from "node:fs";
 import { Project } from "../lib/types.js";
 import { isLegacyShellFunction, writeLegacySelection } from "./legacy-shell.js";
 import { shellQuote } from "./shell.js";
+import { pathForStdout } from "./terminal.js";
 
 export type OutputMode = {
   printOnly?: boolean;
@@ -45,7 +46,7 @@ function writeNavigation(
 
 export function emitSelection(project: Project, mode: OutputMode = {}): void {
   if (mode.printOnly) {
-    process.stdout.write(`${project.path}\n`);
+    process.stdout.write(`${pathForStdout(project.path)}\n`);
     return;
   }
 
@@ -65,5 +66,5 @@ export function emitSelection(project: Project, mode: OutputMode = {}): void {
   }
 
   // No shell integration: print the path for the caller to use.
-  process.stdout.write(`${project.path}\n`);
+  process.stdout.write(`${pathForStdout(project.path)}\n`);
 }
