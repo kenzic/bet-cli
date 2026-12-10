@@ -1,8 +1,12 @@
 import fs from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 
 const README_NAME = "readme.md";
 const PREVIEW_LENGTH = 500;
+/** READMEs are read into memory and their summary is stored in the index. */
+export const MAX_README_BYTES = 256 * 1024;
 // Real tags (<div>, </p>, <img .../>) and comments, but not a bare "<" in prose.
 const HTML_TAG_REGEX = /<!--[\s\S]*?-->|<\/?[a-zA-Z][^<>]*>/g;
 
@@ -25,6 +29,49 @@ export async function readReadmePath(
   return name ? path.join(projectPath, name) : undefined;
 }
 
+/**
+ * Reads a README as text, or returns undefined when it is not a plain file
+ * that can be read. Project folders hold content the user did not write, so:
+ *
+ * - a symlink is refused: it could point at any file the user can read, and
+ *   its text would end up in the index and in front of AI agents;
+ * - a named pipe or device is never read, and opening one must not block;
+ * - at most MAX_README_BYTES are read.
+ *
+ * The file type is checked on the opened descriptor rather than on the path,
+ * so the file cannot be swapped between the check and the read.
+ */
+async function readReadmeFile(readmePath: string): Promise<string | undefined> {
+  // Windows defines neither flag, so the check there is lstat before opening.
+  const noFollow: number = fsConstants.O_NOFOLLOW ?? 0;
+  const nonBlock: number = fsConstants.O_NONBLOCK ?? 0;
+
+  let handle: FileHandle;
+  try {
+    if (noFollow === 0 && !(await fs.lstat(readmePath)).isFile()) {
+      return undefined;
+    }
+    handle = await fs.open(
+      readmePath,
+      fsConstants.O_RDONLY | noFollow | nonBlock,
+    );
+  } catch {
+    return undefined;
+  }
+
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return undefined;
+    const buffer = Buffer.alloc(Math.min(stat.size, MAX_README_BYTES));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } catch {
+    return undefined;
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function readReadmeContent(
   projectPath: string,
   options?: { full?: boolean },
@@ -32,10 +79,9 @@ export async function readReadmeContent(
   const readmePath = await readReadmePath(projectPath);
   if (!readmePath) return undefined;
 
-  const content = (await fs.readFile(readmePath, "utf8")).replace(
-    HTML_TAG_REGEX,
-    "",
-  );
+  const raw = await readReadmeFile(readmePath);
+  if (raw === undefined) return undefined;
+  const content = raw.replace(HTML_TAG_REGEX, "");
 
   if (options?.full || content.length <= PREVIEW_LENGTH) {
     return content;
@@ -49,7 +95,8 @@ export async function readReadmeDescription(
   const readmePath = await readReadmePath(projectPath);
   if (!readmePath) return undefined;
 
-  const raw = await fs.readFile(readmePath, "utf8");
+  const raw = await readReadmeFile(readmePath);
+  if (raw === undefined) return undefined;
   const lines = raw.split(/\r?\n/);
 
   let title: string | undefined;
