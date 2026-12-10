@@ -1,6 +1,7 @@
 import { Command, Option } from "commander";
 import {
   SkillConflictError,
+  SkillSymlinkError,
   installSkill,
   readBundledSkill,
   resolveSkillInstallDir,
@@ -36,7 +37,12 @@ export function registerSkill(program: Command): void {
       async (options: { project?: boolean; dir?: string; force?: boolean }) => {
         const target = resolveSkillInstallDir(options);
         try {
-          const result = await installSkill(target, { force: options.force });
+          const result = await installSkill(target, {
+            force: options.force,
+            // A project folder is not necessarily the user's own work: the
+            // skill must land inside it, not wherever a link in it points.
+            containedIn: options.project ? process.cwd() : undefined,
+          });
           const message = {
             installed: `Installed the bet skill to ${result.dir}`,
             updated: `Updated the bet skill at ${result.dir}`,
@@ -44,6 +50,11 @@ export function registerSkill(program: Command): void {
           }[result.status];
           process.stdout.write(`${message}\n`);
         } catch (error) {
+          if (error instanceof SkillSymlinkError) {
+            process.stderr.write(`Error: ${error.message}\n`);
+            process.exitCode = 1;
+            return;
+          }
           if (!(error instanceof SkillConflictError)) throw error;
           process.stderr.write(
             `Error: ${error.message}\n` +
