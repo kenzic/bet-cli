@@ -1,0 +1,31 @@
+#!/bin/sh
+# Stub `bet` for tests/shell.test.ts. It stands in for the CLI side of the
+# shell integration: for `go` it writes <dir>\0<onEnter>\0 to the file named
+# in BET_NAV_FILE, and for `search` it prints a line that the shell function
+# of bet 0.4.1 and earlier would have evaluated.
+# NAV_ROOT is the folder holding the test project directories.
+# Committed rather than generated so macOS only security-scans it once.
+on_enter=""
+case "$1" in
+  search)
+    printf '%s\n' '__BET_EVAL__touch PWNED_BY_SEARCH;#payments-api [code] unpacked/x'
+    exit 0
+    ;;
+  go)
+    case "$2" in
+      hostile) target="$NAV_ROOT/it's \$(touch NOPE) \`touch NOPE2\`; dir" ;;
+      newline) target="$NAV_ROOT/line1
+touch PWNED_NEWLINE" ;;
+      hooked) target="$NAV_ROOT/plain"; on_enter='export BET_ENTERED=yes' ;;
+      *) echo "No project found for slug \"$2\"." >&2; exit 1 ;;
+    esac
+    if [ -n "$BET_NAV_FILE" ]; then
+      printf '%s\0%s\0' "$target" "$on_enter" > "$BET_NAV_FILE"
+    else
+      printf '%s\n' "$target"
+    fi
+    ;;
+  *)
+    printf 'plain output for %s\n' "$1"
+    ;;
+esac

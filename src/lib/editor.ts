@@ -117,8 +117,9 @@ const IGNORED_SIGNALS = ["SIGINT", "SIGQUIT"] as const;
  */
 function runEditor(command: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    // The `bet` shell function captures stdout, so hand the editor stderr's
-    // terminal instead: terminal editors refuse to draw into a pipe.
+    // stdout may be captured (the `bet` shell function of 0.4.1 and earlier
+    // did so for every command). Hand the editor stderr's terminal instead:
+    // terminal editors refuse to draw into a pipe.
     const child = spawn(command, args, {
       stdio: ["inherit", process.stdout.isTTY ? "inherit" : 2, "inherit"],
     });

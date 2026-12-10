@@ -87,7 +87,7 @@ bet go payments
 
 ## Shell integration (for proper `cd`)
 
-CLIs can’t directly change the working directory of your current shell process. bet solves this by printing a small shell function that evaluates a `cd ...` snippet when needed.
+CLIs can’t directly change the working directory of your current shell process. bet solves this with a small shell function: for `go`, `list` and `search` it hands bet a private temporary file, bet writes the chosen folder there, and the function `cd`s into it. Nothing bet prints is ever evaluated as shell code, so a folder's name cannot run anything.
 
 Add this to your shell rc file (e.g. `~/.zshrc`, `~/.bashrc`):
 
@@ -99,6 +99,8 @@ After that:
 
 - `bet go <slug>` will `cd` your current shell into the project
 - `bet list` / `bet search` can also “select and jump” in interactive mode
+
+**After upgrading bet**, restart your shell or run the `eval` lines again, so it picks up the current function and completion script. If you pasted the output of `bet shell` or `bet completion` into your rc file instead of using `eval`, replace it with the new output. A shell still running the function from 0.4.1 or earlier keeps working, and bet reminds you to reload it.
 
 **Project name autocompletion:** To complete project names (slugs) when using `bet go`, `bet path`, `bet info`, or `bet edit`, add to your rc file:
 

@@ -12,6 +12,7 @@ import { registerIgnore } from "./commands/ignore.js";
 import { registerTrust } from "./commands/trust.js";
 import { registerEdit } from "./commands/edit.js";
 import { registerSkill } from "./commands/skill.js";
+import { guardLegacyShellOutput } from "./utils/legacy-shell.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as {
   version: string;
@@ -45,6 +46,9 @@ AI agent skill:
     bet skill install --dir <dir>   install it into another agent's skills dir
     bet skill                       print it, to load into any agent
 `;
+
+// Must run before anything is written to stdout.
+guardLegacyShellOutput();
 
 const program = new Command();
 
