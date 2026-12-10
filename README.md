@@ -43,6 +43,7 @@ If your `~/code` folder is chaos, **bet turns it into a map**. The same map an a
 - `bet update` scans those roots and builds an index.
 - Projects are detected using simple signals (today: folders containing **`.git`** and/or a **`README.md`**, with common build dirs ignored).
 - Commands like `list`, `search`, `info`, `path`, `go`, and `edit` read that index.
+- Indexing reads folder names, file dates and the README. It runs `git` only in folders you have [trusted](#git-status-and-trusted-folders).
 
 ## Install
 
@@ -108,6 +109,28 @@ eval "$(bet completion bash)"  # bash
 
 Then Tab-complete the slug argument after `bet go `, `bet path `, `bet info `, or `bet edit `.
 
+## Git status and trusted folders
+
+bet can show whether a project has uncommitted changes and when its first commit was made. Both come from running `git` inside the project folder, and git obeys the configuration stored in that folder. A folder that arrived as an archive, a copy or a synced directory can carry git configuration that runs a command of its author's choosing, so indexing it must not run git there.
+
+bet therefore runs git only in folders you have marked as your own:
+
+```sh
+bet trust add ~/code/payments   # one project
+bet trust add ~/code            # a whole root: everything under it, including projects added later
+bet trust add --this            # the current folder
+bet trust list
+bet trust rm ~/code/payments
+```
+
+Then run `bet update`.
+
+- **What to trust**: folders you created or cloned yourself. A plain `git clone` writes a fresh local configuration. An unpacked archive that already contains a `.git` folder does not; look at its `.git/config` and `.git/hooks` before trusting it.
+- **What you lose without trust**: nothing but the git-derived fields. The project is still indexed, listed and searchable. `dirty` is left out, and `startedAt` uses the oldest file date instead of the first commit.
+- **Who can grant trust**: only you, with `bet trust add`. It is stored as `trustedPaths` in `config.json`. Nothing inside a scanned folder can grant it, and `bet update`, including the scheduled one, never adds to it.
+
+Even in trusted folders, bet runs git with the fsmonitor hook, repository hooks, signature verification and nested repositories switched off.
+
 ## Core commands
 
 - **`bet update`**: Scan configured roots and rebuild the project index.
@@ -131,6 +154,7 @@ Then Tab-complete the slug argument after `bet go `, `bet path `, `bet info `, o
   - Uses `editor` from `config.json`, then `$VISUAL`, then `$EDITOR`.
   - With none of them set, the project folder is shown in Finder (macOS) or the file manager (Linux). It is revealed, never opened, so a folder named like an application is not launched. On Windows an editor must be configured.
   - Terminal editors such as `vim` or `nano` open in the current terminal; GUI editors such as `code` open their own window.
+- **`bet trust add|rm|list`**: Manage the folders bet may run git in (see [Git status and trusted folders](#git-status-and-trusted-folders)).
 - **`bet shell`**: Print the shell integration snippet (see above).
 - **`bet completion [bash|zsh]`**: Print shell completion script for project name autocompletion (see above).
 - **`bet skill`**: Print the AI agent skill (see [Use with AI agents](#use-with-ai-agents)).
@@ -146,6 +170,7 @@ bet stores its data in:
 - **Config dir**: `~/.config/bet/` (or `$XDG_CONFIG_HOME/bet/`)
 - **Roots**: `config.json` — each root is `{ "path": "/absolute/path", "name": "display-name" }`. The name defaults to the top folder name and is used when listing/grouping projects.
 - **editor** (optional): In `config.json`, a command string used by `bet edit`, for example `"code -n"` or `"cursor"`.
+- **trustedPaths** (optional): In `config.json`, the folders added with `bet trust add`. bet runs git only inside these.
 - **slugParentFolders** (optional): In `config.json`, an array of folder names. When a discovered project path ends in one of these (e.g. `src` or `app`), the project slug is taken from the parent directory name instead. Default in code is `["src", "app"]` when the key is not set.
 - **Project index**: `projects.json`
 
@@ -164,7 +189,7 @@ Each line is timestamped and includes a level (`DEBUG`, `INFO`, `WARN`, `ERROR`)
 
 You can combine `bet list --json` with [jq](https://stedolan.github.io/jq/) for powerful, scriptable project filtering. Here are some practical examples:
 
-- Find all projects with uncommitted changes:
+- Find all projects with uncommitted changes. Only [trusted folders](#git-status-and-trusted-folders) report `dirty`; a project without the field has not been checked:
 
   ```sh
   bet list --json | jq 'map(select(.auto.dirty))'

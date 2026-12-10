@@ -250,6 +250,51 @@ describe("config", () => {
       expect(config.ignoredPaths![1]).toBe(path.resolve(process.env.HOME || "", "other"));
     });
 
+    it("reads and normalizes trustedPaths from config", async () => {
+      const configPath = getConfigPath();
+      const projectsPath = getProjectsPath();
+      vi.mocked(fs.readFile).mockImplementation((p: string) => {
+        if (p === configPath) {
+          return Promise.resolve(
+            JSON.stringify({
+              version: 1,
+              roots: [],
+              trustedPaths: ["/code/mine", "~/work", 42],
+            }),
+          );
+        }
+        if (p === projectsPath) {
+          return Promise.resolve(JSON.stringify({ projects: {} }));
+        }
+        return Promise.reject(new Error("ENOENT"));
+      });
+
+      const config = await readConfig();
+
+      expect(config.trustedPaths).toEqual([
+        path.resolve("/code/mine"),
+        path.resolve(process.env.HOME || "", "work"),
+      ]);
+    });
+
+    it("trusts nothing when trustedPaths is missing or not a list", async () => {
+      const configPath = getConfigPath();
+      const projectsPath = getProjectsPath();
+      for (const trustedPaths of [undefined, true, "/code", {}]) {
+        vi.mocked(fs.readFile).mockImplementation((p: string) => {
+          if (p === configPath) {
+            return Promise.resolve(JSON.stringify({ version: 1, roots: [], trustedPaths }));
+          }
+          if (p === projectsPath) {
+            return Promise.resolve(JSON.stringify({ projects: {} }));
+          }
+          return Promise.reject(new Error("ENOENT"));
+        });
+
+        expect((await readConfig()).trustedPaths).toBeUndefined();
+      }
+    });
+
     it("leaves ignoredPaths undefined when not in config", async () => {
       const configPath = getConfigPath();
       const projectsPath = getProjectsPath();

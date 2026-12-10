@@ -84,6 +84,8 @@ describe("completion scripts", { timeout: 20_000 }, () => {
     expect(bashComplete(["bet", "skill", ""])).toEqual(["show", "install"]);
     expect(bashComplete(["bet", "skill", "in"])).toEqual(["install"]);
     expect(bashComplete(["bet", "ignore", ""])).toEqual(["add", "rm", "list"]);
+    expect(bashComplete(["bet", "tr"])).toEqual(["trust"]);
+    expect(bashComplete(["bet", "trust", ""])).toEqual(["add", "rm", "list"]);
     expect(zshScript()).toContain("skill) compadd show install; return ;;");
   });
 

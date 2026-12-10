@@ -11,6 +11,7 @@ import {
 } from "../src/commands/update.js";
 import * as config from "../src/lib/config.js";
 import { scanRoots } from "../src/lib/scan.js";
+import { computeMetadata } from "../src/lib/metadata.js";
 import type { Config, RootConfig } from "../src/lib/types.js";
 
 vi.mock("../src/lib/config.js", async (importOriginal) => ({
@@ -95,6 +96,7 @@ describe("update", () => {
     beforeEach(() => {
       vi.mocked(config.writeConfig).mockClear();
       vi.mocked(scanRoots).mockClear();
+      vi.mocked(computeMetadata).mockClear();
       process.exitCode = undefined;
       vi.spyOn(process.stdout, "write").mockImplementation(() => true);
       vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -160,6 +162,66 @@ describe("update", () => {
 
       expect(written.roots).toEqual([{ path: codeRoot, name: "work" }]);
       expect(process.exitCode).toBeUndefined();
+    });
+
+    describe("git and trusted folders", () => {
+      const stdout = () =>
+        vi.mocked(process.stdout.write).mock.calls.map((c) => String(c[0])).join("");
+
+      function givenTrustedPaths(trustedPaths?: string[]): void {
+        vi.mocked(config.readConfig).mockResolvedValue({
+          version: 1,
+          roots: [{ path: codeRoot, name: "work" }],
+          projects: {},
+          ...(trustedPaths && { trustedPaths }),
+        });
+      }
+
+      /** The `useGit` argument update passed when indexing the one project. */
+      const useGitArgument = () => vi.mocked(computeMetadata).mock.calls[0][1];
+
+      it("does not use git for a project in a folder that has not been trusted", async () => {
+        givenTrustedPaths();
+
+        const written = await runUpdate([]);
+
+        expect(useGitArgument()).toBe(false);
+        expect(written.projects[projectPath].hasGit).toBe(true);
+        expect(stdout()).toContain("Git status was not checked for 1 project:");
+      });
+
+      it("uses git for a trusted project", async () => {
+        givenTrustedPaths([projectPath]);
+
+        await runUpdate([]);
+
+        expect(useGitArgument()).toBe(true);
+        expect(stdout()).not.toContain("Git status was not checked");
+      });
+
+      it("uses git for every project under a trusted root", async () => {
+        givenTrustedPaths([codeRoot]);
+
+        await runUpdate([]);
+
+        expect(useGitArgument()).toBe(true);
+      });
+
+      it("does not treat a trusted sibling as trust for this project", async () => {
+        givenTrustedPaths([path.join(codeRoot, "api-other"), path.join(codeRoot, "ap")]);
+
+        await runUpdate([]);
+
+        expect(useGitArgument()).toBe(false);
+      });
+
+      it("keeps the trust list when rewriting the config, and never extends it", async () => {
+        givenTrustedPaths([path.join(codeRoot, "mine")]);
+
+        const written = await runUpdate([]);
+
+        expect(written.trustedPaths).toEqual([path.join(codeRoot, "mine")]);
+      });
     });
 
     it("refuses a root that does not exist instead of emptying the index", async () => {

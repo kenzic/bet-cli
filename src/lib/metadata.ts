@@ -3,7 +3,12 @@ import { ProjectAutoMetadata } from './types.js';
 import { getDirtyStatus, getFirstCommitDate } from './git.js';
 import { readReadmeDescription } from './readme.js';
 
-export async function computeMetadata(projectPath: string, hasGit: boolean, ignores: string[]): Promise<ProjectAutoMetadata> {
+/**
+ * `useGit` must be true only for a git project in a folder the user trusts
+ * (see lib/trust.ts). Without it, `dirty` stays undefined and `startedAt`
+ * comes from the oldest file instead of the first commit.
+ */
+export async function computeMetadata(projectPath: string, useGit: boolean, ignores: string[]): Promise<ProjectAutoMetadata> {
   const nowIso = new Date().toISOString();
 
   const entries = await fg('**/*', {
@@ -28,8 +33,8 @@ export async function computeMetadata(projectPath: string, hasGit: boolean, igno
 
   const [description, startedAt, dirty] = await Promise.all([
     readReadmeDescription(projectPath),
-    hasGit ? getFirstCommitDate(projectPath) : undefined,
-    hasGit ? getDirtyStatus(projectPath) : undefined,
+    useGit ? getFirstCommitDate(projectPath) : undefined,
+    useGit ? getDirtyStatus(projectPath) : undefined,
   ]);
 
   return {

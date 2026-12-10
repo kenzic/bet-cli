@@ -13,6 +13,7 @@ import {
 import { scanRoots } from "../lib/scan.js";
 import { computeMetadata } from "../lib/metadata.js";
 import { getEffectiveIgnores, isPathIgnored } from "../lib/ignore.js";
+import { isPathTrusted } from "../lib/trust.js";
 import { Config, Project, RootConfig } from "../lib/types.js";
 import { log } from "../lib/logger.js";
 
@@ -171,7 +172,11 @@ async function buildProjectIndex(
   const projects: Record<string, Project> = {};
 
   for (const candidate of candidates) {
-    const auto = await computeMetadata(candidate.path, candidate.hasGit, ignores);
+    // git obeys the config inside the folder it runs in, so it only runs in
+    // folders the user has marked as their own.
+    const useGit =
+      candidate.hasGit && isPathTrusted(candidate.path, config.trustedPaths);
+    const auto = await computeMetadata(candidate.path, useGit, ignores);
     const slug = projectSlug(candidate.path, slugParentFolders);
     const rootConfig = roots.find((r) => r.path === candidate.root);
 
@@ -304,6 +309,17 @@ export function registerUpdate(program: Command): void {
           process.stdout.write(
             `Indexed ${plural(projectCount, "project")} from ${plural(roots.length, "root")}.\n`,
           );
+
+          const gitSkipped = Object.values(projects).filter(
+            (p) => p.hasGit && !isPathTrusted(p.path, config.trustedPaths),
+          ).length;
+          if (gitSkipped > 0) {
+            log.info("git status skipped", `untrusted=${gitSkipped}`);
+            process.stdout.write(
+              `Git status was not checked for ${plural(gitSkipped, "project")}: bet only runs git in folders you have trusted.\n` +
+                "  For a folder (or a whole root) you created or cloned yourself: bet trust add <path>\n",
+            );
+          }
 
           if (cronAction) {
             await applyCronOption(cronAction);

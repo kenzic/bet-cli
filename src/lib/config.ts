@@ -57,7 +57,8 @@ function normalizeSlugParentFolders(parsed: unknown): string[] | undefined {
   return list.length === 0 ? undefined : list;
 }
 
-function normalizeIgnoredPaths(parsed: unknown): string[] | undefined {
+/** Used for `ignoredPaths` and `trustedPaths`: absolute paths, or undefined when empty. */
+function normalizePathList(parsed: unknown): string[] | undefined {
   if (!Array.isArray(parsed)) return undefined;
   const list = parsed
     .filter((x): x is string => typeof x === "string")
@@ -109,7 +110,8 @@ async function readAppConfig(): Promise<AppConfig> {
 
   const editor = normalizeEditor(parsed.editor);
   const ignores = normalizeIgnores(parsed.ignores);
-  const ignoredPaths = normalizeIgnoredPaths(parsed.ignoredPaths);
+  const ignoredPaths = normalizePathList(parsed.ignoredPaths);
+  const trustedPaths = normalizePathList(parsed.trustedPaths);
   const slugParentFolders = normalizeSlugParentFolders(parsed.slugParentFolders);
   return {
     version: typeof parsed.version === "number" ? parsed.version : 1,
@@ -117,6 +119,7 @@ async function readAppConfig(): Promise<AppConfig> {
     ...(editor !== undefined && { editor }),
     ...(ignores !== undefined && { ignores }),
     ...(ignoredPaths !== undefined && { ignoredPaths }),
+    ...(trustedPaths !== undefined && { trustedPaths }),
     ...(slugParentFolders !== undefined && { slugParentFolders }),
   };
 }
@@ -177,6 +180,7 @@ export async function writeConfig(config: Config): Promise<void> {
     ...(config.editor !== undefined && { editor: config.editor }),
     ...(config.ignores !== undefined && { ignores: config.ignores }),
     ...(config.ignoredPaths !== undefined && { ignoredPaths: config.ignoredPaths }),
+    ...(config.trustedPaths !== undefined && { trustedPaths: config.trustedPaths }),
     ...(config.slugParentFolders !== undefined && {
       slugParentFolders: config.slugParentFolders,
     }),

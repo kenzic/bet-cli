@@ -36,6 +36,8 @@ export type AppConfig = {
   editor?: string;
   ignores?: string[];
   ignoredPaths?: string[];
+  /** Folders the user has marked as their own; bet runs git only in these. */
+  trustedPaths?: string[];
   slugParentFolders?: string[];
 };
 

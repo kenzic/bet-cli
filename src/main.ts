@@ -9,6 +9,7 @@ import { registerPath } from "./commands/path.js";
 import { registerShell } from "./commands/shell.js";
 import { registerCompletion } from "./commands/completion.js";
 import { registerIgnore } from "./commands/ignore.js";
+import { registerTrust } from "./commands/trust.js";
 import { registerEdit } from "./commands/edit.js";
 import { registerSkill } from "./commands/skill.js";
 
@@ -71,6 +72,7 @@ registerSkill(program);
 program.commandsGroup("Index & config:");
 registerUpdate(program);
 registerIgnore(program);
+registerTrust(program);
 program.helpCommand(true);
 
 program.addHelpText("before", ASCII_HEADER);

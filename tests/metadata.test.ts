@@ -40,7 +40,21 @@ describe("metadata", () => {
     expect(result.dirty).toBeUndefined();
   });
 
-  it("uses getFirstCommitDate and getDirtyStatus when hasGit", async () => {
+  it("never calls git unless told the folder is a trusted git project", async () => {
+    mockFg.mockResolvedValueOnce([{ stats: { mtimeMs: Date.parse("2022-03-04T00:00:00Z") } }]);
+    const git = await import("../src/lib/git.js");
+    vi.mocked(git.getFirstCommitDate).mockClear();
+    vi.mocked(git.getDirtyStatus).mockClear();
+
+    const result = await computeMetadata("/downloaded/repo", false, DEFAULT_IGNORES);
+
+    expect(git.getFirstCommitDate).not.toHaveBeenCalled();
+    expect(git.getDirtyStatus).not.toHaveBeenCalled();
+    expect(result.dirty).toBeUndefined();
+    expect(result.startedAt).toBe("2022-03-04T00:00:00.000Z");
+  });
+
+  it("uses getFirstCommitDate and getDirtyStatus when git may be used", async () => {
     mockFg.mockResolvedValueOnce([]);
     const git = await import("../src/lib/git.js");
     vi.mocked(git.getFirstCommitDate).mockResolvedValue("2021-06-01T00:00:00Z");

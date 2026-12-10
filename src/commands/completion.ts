@@ -14,6 +14,7 @@ const SUBCOMMANDS: [name: string, description: string][] = [
   ["completion", "Print shell completion script"],
   ["skill", "Print or install the AI agent skill"],
   ["ignore", "Manage ignored project paths"],
+  ["trust", "Manage folders bet may run git in"],
 ];
 
 /** Subcommands whose first argument is a project slug. */
@@ -23,6 +24,7 @@ const SLUG_COMMANDS = ["go", "path", "info", "edit"];
 const NESTED_SUBCOMMANDS: Record<string, string[]> = {
   skill: ["show", "install"],
   ignore: ["add", "rm", "list"],
+  trust: ["add", "rm", "list"],
 };
 
 function nestedCases(body: (names: string) => string): string {

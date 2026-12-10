@@ -3,6 +3,8 @@ import { Command } from "commander";
 import React from "react";
 import { renderToString, Box, Text } from "ink";
 import { getDirtyStatus, isInsideGitRepo } from "../lib/git.js";
+import { isPathTrusted } from "../lib/trust.js";
+import { shellQuote } from "../utils/shell.js";
 import { formatDate } from "../utils/format.js";
 import { pickProjectBySlug } from "../ui/pick-project.js";
 import { readReadmeContent } from "../lib/readme.js";
@@ -43,7 +45,7 @@ export function registerInfo(program: Command): void {
       async (slug: string, options: { json?: boolean; full?: boolean }) => {
         const picked = await pickProjectBySlug(slug);
         if (!picked) return;
-        const { project } = picked;
+        const { project, config } = picked;
 
         if (options.json) {
           process.stdout.write(JSON.stringify(project, null, 2));
@@ -53,9 +55,21 @@ export function registerInfo(program: Command): void {
 
         const description =
           project.user?.description ?? project.auto.description ?? "—";
-        // Compute git status live
+        // Git status is computed live, but only where the user has said the
+        // folder is theirs: git obeys the config inside the folder it runs in.
         const hasGit = await isInsideGitRepo(project.path);
-        const dirty = hasGit ? await getDirtyStatus(project.path) : undefined;
+        const gitSkipped =
+          hasGit && !isPathTrusted(project.path, config.trustedPaths);
+        const dirty =
+          hasGit && !gitSkipped ? await getDirtyStatus(project.path) : undefined;
+        const dirtyLabel = gitSkipped
+          ? "not checked"
+          : dirty === undefined
+            ? "unknown"
+            : dirty
+              ? "yes"
+              : "no";
+        const trustCommand = `bet trust add ${shellQuote(project.path)}`;
 
         if (process.stdin.isTTY) {
           const readme = options.full
@@ -103,9 +117,7 @@ export function registerInfo(program: Command): void {
                   />
                   <MetaRow
                     label="Git dirty"
-                    value={
-                      dirty === undefined ? "unknown" : dirty ? "yes" : "no"
-                    }
+                    value={dirtyLabel}
                     valueColor={
                       dirty === undefined ? "yellow" : dirty ? "red" : "green"
                     }
@@ -167,6 +179,14 @@ export function registerInfo(program: Command): void {
                   </Text>
                 </Box>
               ) : null}
+              {gitSkipped ? (
+                <Box marginTop={1}>
+                  <Text color="yellow">
+                    Git status is only checked in folders you have trusted. If
+                    this project is yours: <Text bold>{trustCommand}</Text>
+                  </Text>
+                </Box>
+              ) : null}
             </Box>
           );
 
@@ -205,7 +225,7 @@ export function registerInfo(program: Command): void {
           `${chalk.bold("Last indexed:")} ${formatDate(project.auto.lastIndexedAt)}\n`,
         );
         process.stdout.write(
-          `${chalk.bold("Dirty:")} ${dirty === undefined ? "unknown" : dirty ? "yes" : "no"}\n`,
+          `${chalk.bold("Dirty:")} ${dirtyLabel}${gitSkipped ? ` (folder not trusted; if it is yours: ${trustCommand})` : ""}\n`,
         );
 
         if (project.user?.tags?.length) {
