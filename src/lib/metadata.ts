@@ -18,6 +18,8 @@ export async function computeMetadata(projectPath: string, useGit: boolean, igno
     followSymbolicLinks: false,
     ignore: ignores,
     stats: true,
+    // An unreadable subfolder only means its files are not counted.
+    suppressErrors: true,
   });
 
   let oldest: number | undefined;

@@ -10,6 +10,7 @@ import {
   DEFAULT_SLUG_PARENT_FOLDERS,
 } from "../src/commands/update.js";
 import * as config from "../src/lib/config.js";
+import { installUpdateCron, uninstallUpdateCron } from "../src/lib/cron.js";
 import { scanRoots } from "../src/lib/scan.js";
 import { computeMetadata } from "../src/lib/metadata.js";
 import type { Config, RootConfig } from "../src/lib/types.js";
@@ -20,6 +21,11 @@ vi.mock("../src/lib/config.js", async (importOriginal) => ({
   writeConfig: vi.fn(),
 }));
 vi.mock("../src/lib/scan.js", () => ({ scanRoots: vi.fn() }));
+vi.mock("../src/lib/cron.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/cron.js")>()),
+  installUpdateCron: vi.fn(async () => ({ wrapperPath: "/w", logPath: "/l" })),
+  uninstallUpdateCron: vi.fn(),
+}));
 vi.mock("../src/lib/metadata.js", () => ({
   computeMetadata: vi.fn(async () => ({ lastIndexedAt: "2026-01-01T00:00:00.000Z" })),
 }));
@@ -97,6 +103,9 @@ describe("update", () => {
       vi.mocked(config.writeConfig).mockClear();
       vi.mocked(scanRoots).mockClear();
       vi.mocked(computeMetadata).mockClear();
+      vi.mocked(installUpdateCron).mockClear();
+      vi.mocked(uninstallUpdateCron).mockClear();
+      vi.mocked(config.readConfig).mockReset();
       process.exitCode = undefined;
       vi.spyOn(process.stdout, "write").mockImplementation(() => true);
       vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -242,6 +251,98 @@ describe("update", () => {
         expect.stringContaining(`Root folder not found: ${missing}`),
       );
       expect(process.exitCode).toBe(1);
+    });
+
+    it("passes ignored paths to the scan, so ignored folders are never walked", async () => {
+      const ignored = path.join(codeRoot, "old");
+      vi.mocked(config.readConfig).mockResolvedValue({
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        ignoredPaths: [ignored],
+        projects: {},
+      });
+
+      await runUpdate([]);
+
+      expect(vi.mocked(scanRoots).mock.calls[0][2]).toEqual([ignored]);
+    });
+
+    it("keeps settings that changed while the scan was running", async () => {
+      const before: Config = {
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        projects: {},
+      };
+      const other = path.join(codeRoot, "other");
+      vi.mocked(scanRoots).mockResolvedValue([
+        { path: projectPath, root: codeRoot, hasGit: false, hasReadme: true },
+        { path: other, root: codeRoot, hasGit: false, hasReadme: true },
+      ]);
+      // First read: before the scan. Second read: just before writing, after
+      // `bet ignore add`, `bet trust add` and a hand edit in another terminal.
+      vi.mocked(config.readConfig)
+        .mockResolvedValueOnce(before)
+        .mockResolvedValueOnce({
+          ...before,
+          editor: "nvim",
+          ignoredPaths: [other],
+          trustedPaths: [projectPath],
+          projects: {
+            [projectPath]: {
+              id: projectPath,
+              slug: "api",
+              name: "api",
+              path: projectPath,
+              root: codeRoot,
+              rootName: "work",
+              hasGit: false,
+              hasReadme: true,
+              auto: { lastIndexedAt: "2020-01-01T00:00:00.000Z" },
+              user: { onEnter: "nvm use" },
+            },
+          },
+        });
+
+      const written = await runUpdate([]);
+
+      expect(written.editor).toBe("nvim");
+      expect(written.ignoredPaths).toEqual([other]);
+      expect(written.trustedPaths).toEqual([projectPath]);
+      expect(Object.keys(written.projects)).toEqual([projectPath]);
+      expect(written.projects[projectPath].user).toEqual({ onEnter: "nvm use" });
+    });
+
+    it.each(["0", "false"])(
+      "--cron %s removes the schedule without running an update",
+      async (value) => {
+        vi.mocked(config.readConfig).mockResolvedValue({
+          version: 1,
+          roots: [{ path: codeRoot, name: "work" }],
+          projects: {},
+        });
+
+        const program = new Command();
+        registerUpdate(program);
+        await program.parseAsync(["node", "bet", "update", "--cron", value]);
+
+        expect(uninstallUpdateCron).toHaveBeenCalledTimes(1);
+        expect(scanRoots).not.toHaveBeenCalled();
+        expect(config.writeConfig).not.toHaveBeenCalled();
+        expect(process.exitCode).toBeUndefined();
+      },
+    );
+
+    it("--cron with a schedule still updates first, then installs it", async () => {
+      vi.mocked(config.readConfig).mockResolvedValue({
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        projects: {},
+      });
+
+      await runUpdate(["--cron", "2h"]);
+
+      expect(scanRoots).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(installUpdateCron).mock.calls[0][0].schedule).toBe("2h");
     });
 
     it("rejects an invalid --cron value before scanning", async () => {

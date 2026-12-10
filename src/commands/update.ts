@@ -162,9 +162,9 @@ async function buildProjectIndex(
 
   const ignores = getEffectiveIgnores(config);
   const ignoredPaths = config.ignoredPaths ?? [];
-  const candidates = (await scanRoots(rootPaths, ignores)).filter(
-    (c) => !isPathIgnored(c.path, ignoredPaths),
-  );
+  const candidates = (
+    await scanRoots(rootPaths, ignores, ignoredPaths)
+  ).filter((c) => !isPathIgnored(c.path, ignoredPaths));
   log.debug("found", candidates.length, "candidate(s) after ignoring paths");
 
   const slugParentFolders =
@@ -254,6 +254,11 @@ export function registerUpdate(program: Command): void {
         try {
           const cronAction =
             options.cron === undefined ? undefined : parseCronOption(options.cron);
+          if (cronAction?.remove) {
+            // Turning the schedule off must not run the update it turns off.
+            await applyCronOption(cronAction);
+            return;
+          }
           const config = await readConfig();
           const providedPaths = parseRoots(options.roots);
           const providedRoots = providedPaths
@@ -292,8 +297,20 @@ export function registerUpdate(program: Command): void {
           const roots = resolveRoots(rootsToUse);
           const projects = await buildProjectIndex(config, roots);
 
+          // A scan can take a while. Settings changed while it ran, such as
+          // `bet ignore add` in another terminal, must not be overwritten
+          // with the copy read before it started.
+          const latest = await readConfig();
+          for (const projectPath of Object.keys(projects)) {
+            if (isPathIgnored(projectPath, latest.ignoredPaths ?? [])) {
+              delete projects[projectPath];
+            } else if (projectPath in latest.projects) {
+              projects[projectPath].user = latest.projects[projectPath].user;
+            }
+          }
+
           const nextConfig: Config = {
-            ...config,
+            ...latest,
             roots,
             projects,
             updatedAt: new Date().toISOString(),

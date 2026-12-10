@@ -113,8 +113,12 @@ function writeCrontab(content: string, action: string): void {
 }
 
 /**
- * Removes the bet block (marker line plus the schedule line after it) and,
- * when `replacement` is given, puts it where the first block was, or at the end.
+ * Removes the bet block (marker line plus the schedule line bet wrote after
+ * it) and, when `replacement` is given, puts it where the first block was, or
+ * at the end.
+ *
+ * The line after a marker is removed only if it runs bet's wrapper script. In
+ * a crontab edited by hand, something else may have ended up there.
  */
 function replaceBetBlock(crontab: string, replacement?: string): string {
   const lines = crontab.split("\n");
@@ -125,7 +129,9 @@ function replaceBetBlock(crontab: string, replacement?: string): string {
       out.push(lines[i]);
       continue;
     }
-    i++; // skip the schedule line that follows the marker
+    if (lines[i + 1]?.includes(WRAPPER_SCRIPT_NAME)) {
+      i++; // skip the schedule line that follows the marker
+    }
     if (replacement && !placed) {
       out.push(replacement);
       placed = true;

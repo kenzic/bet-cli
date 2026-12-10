@@ -139,7 +139,7 @@ Even in trusted folders, bet runs git with the fsmonitor hook, repository hooks,
   - **First-time setup**: `bet update --roots "$HOME/code,$HOME/work"`
   - If you pass `--roots` that differ from the roots already in config, you will be warned and must confirm (or use `--force` when not in a TTY). Re-passing the same roots does not prompt, and keeps their configured names.
   - Every root must be an existing folder. If one is missing (a typo, or an unmounted drive), update stops without touching the index.
-  - **Optional**: `--cron [frequency]` — install a `crontab` entry that runs `bet update` on a schedule. Use Nm (1–59), Nh (1–24), or Nd (1–31), e.g. `--cron 5m`, `--cron 1h` (default if omitted), `--cron 2d`. Use `--cron 0` or `--cron false` to remove the cron. Cron stdout/stderr are appended to `~/.config/bet/cron-update.log`; structured logs go to the main log file (see [Logging](#logging)).
+  - **Optional**: `--cron [frequency]` — install a `crontab` entry that runs `bet update` on a schedule. Use Nm (1–59), Nh (1–24), or Nd (1–31), e.g. `--cron 5m`, `--cron 1h` (default if omitted), `--cron 2d`. Use `--cron 0` or `--cron false` to remove the cron; that only removes the schedule and does not run an update. Cron stdout/stderr are appended to `~/.config/bet/cron-update.log`; structured logs go to the main log file (see [Logging](#logging)).
 - **`bet list`**: List indexed projects (interactive by default).
   - **`--plain`**: non-interactive output
   - **`--json`**: machine-readable output
