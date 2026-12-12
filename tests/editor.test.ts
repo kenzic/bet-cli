@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { getSystemOpenCommand, openProjectInEditor, parseEditorCommand } from "../src/lib/editor.js";
+import {
+  NO_EDITOR_MESSAGE,
+  getRevealCommand,
+  openProjectInEditor,
+  parseEditorCommand,
+} from "../src/lib/editor.js";
 
 vi.mock("node:child_process", () => ({
   spawn: vi.fn(),
@@ -41,23 +46,21 @@ describe("editor", () => {
     });
   });
 
-  describe("getSystemOpenCommand", () => {
-    it("returns open on macOS", () => {
-      expect(getSystemOpenCommand("/tmp/project", "darwin")).toEqual({
+  describe("getRevealCommand", () => {
+    // `open <folder>` launches a folder named *.app; `open -R` only shows it.
+    it("reveals the folder in Finder on macOS instead of opening it", () => {
+      expect(getRevealCommand("/code/tool.app", "darwin")).toEqual({
         command: "open",
-        args: ["/tmp/project"],
+        args: ["-R", "/code/tool.app"],
       });
     });
 
-    it("returns cmd start on windows", () => {
-      expect(getSystemOpenCommand("C:\\tmp\\project", "win32")).toEqual({
-        command: "cmd",
-        args: ["/c", "start", "", "C:\\tmp\\project"],
-      });
+    it("has no fallback on windows, where the path would pass through cmd", () => {
+      expect(getRevealCommand("C:\\code\\a&calc", "win32")).toBeUndefined();
     });
 
     it("returns xdg-open on linux", () => {
-      expect(getSystemOpenCommand("/tmp/project", "linux")).toEqual({
+      expect(getRevealCommand("/tmp/project", "linux")).toEqual({
         command: "xdg-open",
         args: ["/tmp/project"],
       });
@@ -124,9 +127,19 @@ describe("editor", () => {
       expect(process.listenerCount("SIGINT")).toBe(before);
     });
 
-    it("falls back to system opener when editor is not configured", async () => {
-      const [command, args] = await openAndExit(undefined);
-      expect({ command, args }).toEqual(getSystemOpenCommand("/tmp/project"));
+    it("reveals the folder when no editor is configured", async () => {
+      const openPromise = openProjectInEditor("/tmp/project", undefined, {}, "darwin");
+      child.emit("exit", 0, null);
+      await openPromise;
+      const [command, args] = vi.mocked(spawn).mock.calls[0];
+      expect({ command, args }).toEqual({ command: "open", args: ["-R", "/tmp/project"] });
+    });
+
+    it("asks for an editor on windows instead of launching anything", async () => {
+      await expect(
+        openProjectInEditor("C:\\code\\project", undefined, {}, "win32"),
+      ).rejects.toThrow(NO_EDITOR_MESSAGE);
+      expect(spawn).not.toHaveBeenCalled();
     });
 
     it("uses VISUAL when config editor is not set", async () => {

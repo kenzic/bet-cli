@@ -13,6 +13,7 @@ import {
 import { scanRoots } from "../lib/scan.js";
 import { computeMetadata } from "../lib/metadata.js";
 import { getEffectiveIgnores, isPathIgnored } from "../lib/ignore.js";
+import { isPathTrusted } from "../lib/trust.js";
 import { Config, Project, RootConfig } from "../lib/types.js";
 import { log } from "../lib/logger.js";
 
@@ -161,9 +162,9 @@ async function buildProjectIndex(
 
   const ignores = getEffectiveIgnores(config);
   const ignoredPaths = config.ignoredPaths ?? [];
-  const candidates = (await scanRoots(rootPaths, ignores)).filter(
-    (c) => !isPathIgnored(c.path, ignoredPaths),
-  );
+  const candidates = (
+    await scanRoots(rootPaths, ignores, ignoredPaths)
+  ).filter((c) => !isPathIgnored(c.path, ignoredPaths));
   log.debug("found", candidates.length, "candidate(s) after ignoring paths");
 
   const slugParentFolders =
@@ -171,7 +172,11 @@ async function buildProjectIndex(
   const projects: Record<string, Project> = {};
 
   for (const candidate of candidates) {
-    const auto = await computeMetadata(candidate.path, candidate.hasGit, ignores);
+    // git obeys the config inside the folder it runs in, so it only runs in
+    // folders the user has marked as their own.
+    const useGit =
+      candidate.hasGit && isPathTrusted(candidate.path, config.trustedPaths);
+    const auto = await computeMetadata(candidate.path, useGit, ignores);
     const slug = projectSlug(candidate.path, slugParentFolders);
     const rootConfig = roots.find((r) => r.path === candidate.root);
 
@@ -249,6 +254,11 @@ export function registerUpdate(program: Command): void {
         try {
           const cronAction =
             options.cron === undefined ? undefined : parseCronOption(options.cron);
+          if (cronAction?.remove) {
+            // Turning the schedule off must not run the update it turns off.
+            await applyCronOption(cronAction);
+            return;
+          }
           const config = await readConfig();
           const providedPaths = parseRoots(options.roots);
           const providedRoots = providedPaths
@@ -287,8 +297,20 @@ export function registerUpdate(program: Command): void {
           const roots = resolveRoots(rootsToUse);
           const projects = await buildProjectIndex(config, roots);
 
+          // A scan can take a while. Settings changed while it ran, such as
+          // `bet ignore add` in another terminal, must not be overwritten
+          // with the copy read before it started.
+          const latest = await readConfig();
+          for (const projectPath of Object.keys(projects)) {
+            if (isPathIgnored(projectPath, latest.ignoredPaths ?? [])) {
+              delete projects[projectPath];
+            } else if (projectPath in latest.projects) {
+              projects[projectPath].user = latest.projects[projectPath].user;
+            }
+          }
+
           const nextConfig: Config = {
-            ...config,
+            ...latest,
             roots,
             projects,
             updatedAt: new Date().toISOString(),
@@ -304,6 +326,17 @@ export function registerUpdate(program: Command): void {
           process.stdout.write(
             `Indexed ${plural(projectCount, "project")} from ${plural(roots.length, "root")}.\n`,
           );
+
+          const gitSkipped = Object.values(projects).filter(
+            (p) => p.hasGit && !isPathTrusted(p.path, config.trustedPaths),
+          ).length;
+          if (gitSkipped > 0) {
+            log.info("git status skipped", `untrusted=${gitSkipped}`);
+            process.stdout.write(
+              `Git status was not checked for ${plural(gitSkipped, "project")}: bet only runs git in folders you have trusted.\n` +
+                "  For a folder (or a whole root) you created or cloned yourself: bet trust add <path>\n",
+            );
+          }
 
           if (cronAction) {
             await applyCronOption(cronAction);

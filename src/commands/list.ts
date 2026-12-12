@@ -6,6 +6,7 @@ import type { Project, RootConfig } from "../lib/types.js";
 import { emitSelection } from "../utils/output.js";
 import { promptSelect } from "../ui/prompt.js";
 import { SelectRow } from "../ui/select.js";
+import { stripControlCharacters, toOutputJson } from "../utils/terminal.js";
 
 const MAX_ROWS = 18;
 const GROUP_COLORS = [
@@ -72,8 +73,7 @@ export function registerList(program: Command): void {
         const projects = listProjects(config);
 
         if (options.json) {
-          process.stdout.write(JSON.stringify(projects, null, 2));
-          process.stdout.write("\n");
+          process.stdout.write(`${toOutputJson(projects)}\n`);
           return;
         }
 
@@ -89,10 +89,14 @@ export function registerList(program: Command): void {
           let groupIndex = 0;
           for (const { rootName, items } of orderedGroups) {
             const color = groupColor(groupIndex++);
-            const label = chalk.hex(color).bold(`[${rootName}]`);
+            const label = chalk
+              .hex(color)
+              .bold(`[${stripControlCharacters(rootName)}]`);
             process.stdout.write(`${label}\n`);
             for (const project of items) {
-              process.stdout.write(`  ${projectListLabel(project)}\n`);
+              process.stdout.write(
+                `  ${stripControlCharacters(projectListLabel(project))}\n`,
+              );
             }
           }
           return;

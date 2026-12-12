@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
  * Force color on before any module (including Ink/chalk) is loaded. chalk
- * detects color support from stdout, but the `bet` shell function captures
- * stdout, so list/search/info would otherwise render without color. ESM
- * hoists static imports, so main.js must be loaded with a dynamic import.
+ * detects color support from stdout, but the interactive UI renders on stderr
+ * and stdout may be a pipe (the `bet` shell function of 0.4.1 and earlier
+ * captured it for every command), so list/search/info would otherwise render
+ * without color. ESM hoists static imports, so main.js must be loaded with a
+ * dynamic import.
  *
  * Only when stderr (where the interactive UI renders) is a terminal: agents,
  * cron and scripts get plain text. The level comes from stderr because chalk

@@ -2,6 +2,7 @@ import { readConfig } from '../lib/config.js';
 import { findBySlug, listProjects, projectLabel } from '../lib/projects.js';
 import type { Config, Project } from '../lib/types.js';
 import { promptSelect } from './prompt.js';
+import { stripControlCharacters } from '../utils/terminal.js';
 
 /**
  * Resolves a slug to a single project. When several projects share the slug,
@@ -28,7 +29,9 @@ export async function pickProjectBySlug(
   if (!process.stdin.isTTY) {
     process.stderr.write(`Slug "${slug}" is ambiguous. Matches:\n`);
     for (const item of matches) {
-      process.stderr.write(`  ${projectLabel(item)} ${item.path}\n`);
+      process.stderr.write(
+        `  ${stripControlCharacters(`${projectLabel(item)} ${item.path}`)}\n`,
+      );
     }
     process.exitCode = 1;
     return undefined;

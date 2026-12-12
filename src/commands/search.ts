@@ -6,6 +6,7 @@ import type { Project } from '../lib/types.js';
 import { emitSelection } from '../utils/output.js';
 import { promptSearch } from '../ui/prompt.js';
 import { SelectEntry } from '../ui/select.js';
+import { stripControlCharacters, toOutputJson } from '../utils/terminal.js';
 
 const MAX_ROWS = 18;
 const DEFAULT_LIMIT = 50;
@@ -38,12 +39,14 @@ export function registerSearch(program: Command): void {
         if (options.json || options.plain || !process.stdin.isTTY) {
           const results = searchProjects(projects, query).slice(0, options.limit);
           if (options.json) {
-            process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
+            process.stdout.write(`${toOutputJson(results)}\n`);
           } else if (results.length === 0) {
             process.stdout.write('No matches.\n');
           } else {
             for (const project of results) {
-              process.stdout.write(`${projectListLabel(project)}\n`);
+              process.stdout.write(
+                `${stripControlCharacters(projectListLabel(project))}\n`,
+              );
             }
           }
           return;

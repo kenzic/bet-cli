@@ -10,7 +10,9 @@ import {
   DEFAULT_SLUG_PARENT_FOLDERS,
 } from "../src/commands/update.js";
 import * as config from "../src/lib/config.js";
+import { installUpdateCron, uninstallUpdateCron } from "../src/lib/cron.js";
 import { scanRoots } from "../src/lib/scan.js";
+import { computeMetadata } from "../src/lib/metadata.js";
 import type { Config, RootConfig } from "../src/lib/types.js";
 
 vi.mock("../src/lib/config.js", async (importOriginal) => ({
@@ -19,6 +21,11 @@ vi.mock("../src/lib/config.js", async (importOriginal) => ({
   writeConfig: vi.fn(),
 }));
 vi.mock("../src/lib/scan.js", () => ({ scanRoots: vi.fn() }));
+vi.mock("../src/lib/cron.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/cron.js")>()),
+  installUpdateCron: vi.fn(async () => ({ wrapperPath: "/w", logPath: "/l" })),
+  uninstallUpdateCron: vi.fn(),
+}));
 vi.mock("../src/lib/metadata.js", () => ({
   computeMetadata: vi.fn(async () => ({ lastIndexedAt: "2026-01-01T00:00:00.000Z" })),
 }));
@@ -95,6 +102,10 @@ describe("update", () => {
     beforeEach(() => {
       vi.mocked(config.writeConfig).mockClear();
       vi.mocked(scanRoots).mockClear();
+      vi.mocked(computeMetadata).mockClear();
+      vi.mocked(installUpdateCron).mockClear();
+      vi.mocked(uninstallUpdateCron).mockClear();
+      vi.mocked(config.readConfig).mockReset();
       process.exitCode = undefined;
       vi.spyOn(process.stdout, "write").mockImplementation(() => true);
       vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -162,6 +173,66 @@ describe("update", () => {
       expect(process.exitCode).toBeUndefined();
     });
 
+    describe("git and trusted folders", () => {
+      const stdout = () =>
+        vi.mocked(process.stdout.write).mock.calls.map((c) => String(c[0])).join("");
+
+      function givenTrustedPaths(trustedPaths?: string[]): void {
+        vi.mocked(config.readConfig).mockResolvedValue({
+          version: 1,
+          roots: [{ path: codeRoot, name: "work" }],
+          projects: {},
+          ...(trustedPaths && { trustedPaths }),
+        });
+      }
+
+      /** The `useGit` argument update passed when indexing the one project. */
+      const useGitArgument = () => vi.mocked(computeMetadata).mock.calls[0][1];
+
+      it("does not use git for a project in a folder that has not been trusted", async () => {
+        givenTrustedPaths();
+
+        const written = await runUpdate([]);
+
+        expect(useGitArgument()).toBe(false);
+        expect(written.projects[projectPath].hasGit).toBe(true);
+        expect(stdout()).toContain("Git status was not checked for 1 project:");
+      });
+
+      it("uses git for a trusted project", async () => {
+        givenTrustedPaths([projectPath]);
+
+        await runUpdate([]);
+
+        expect(useGitArgument()).toBe(true);
+        expect(stdout()).not.toContain("Git status was not checked");
+      });
+
+      it("uses git for every project under a trusted root", async () => {
+        givenTrustedPaths([codeRoot]);
+
+        await runUpdate([]);
+
+        expect(useGitArgument()).toBe(true);
+      });
+
+      it("does not treat a trusted sibling as trust for this project", async () => {
+        givenTrustedPaths([path.join(codeRoot, "api-other"), path.join(codeRoot, "ap")]);
+
+        await runUpdate([]);
+
+        expect(useGitArgument()).toBe(false);
+      });
+
+      it("keeps the trust list when rewriting the config, and never extends it", async () => {
+        givenTrustedPaths([path.join(codeRoot, "mine")]);
+
+        const written = await runUpdate([]);
+
+        expect(written.trustedPaths).toEqual([path.join(codeRoot, "mine")]);
+      });
+    });
+
     it("refuses a root that does not exist instead of emptying the index", async () => {
       vi.mocked(config.readConfig).mockResolvedValue({
         version: 1,
@@ -180,6 +251,98 @@ describe("update", () => {
         expect.stringContaining(`Root folder not found: ${missing}`),
       );
       expect(process.exitCode).toBe(1);
+    });
+
+    it("passes ignored paths to the scan, so ignored folders are never walked", async () => {
+      const ignored = path.join(codeRoot, "old");
+      vi.mocked(config.readConfig).mockResolvedValue({
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        ignoredPaths: [ignored],
+        projects: {},
+      });
+
+      await runUpdate([]);
+
+      expect(vi.mocked(scanRoots).mock.calls[0][2]).toEqual([ignored]);
+    });
+
+    it("keeps settings that changed while the scan was running", async () => {
+      const before: Config = {
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        projects: {},
+      };
+      const other = path.join(codeRoot, "other");
+      vi.mocked(scanRoots).mockResolvedValue([
+        { path: projectPath, root: codeRoot, hasGit: false, hasReadme: true },
+        { path: other, root: codeRoot, hasGit: false, hasReadme: true },
+      ]);
+      // First read: before the scan. Second read: just before writing, after
+      // `bet ignore add`, `bet trust add` and a hand edit in another terminal.
+      vi.mocked(config.readConfig)
+        .mockResolvedValueOnce(before)
+        .mockResolvedValueOnce({
+          ...before,
+          editor: "nvim",
+          ignoredPaths: [other],
+          trustedPaths: [projectPath],
+          projects: {
+            [projectPath]: {
+              id: projectPath,
+              slug: "api",
+              name: "api",
+              path: projectPath,
+              root: codeRoot,
+              rootName: "work",
+              hasGit: false,
+              hasReadme: true,
+              auto: { lastIndexedAt: "2020-01-01T00:00:00.000Z" },
+              user: { onEnter: "nvm use" },
+            },
+          },
+        });
+
+      const written = await runUpdate([]);
+
+      expect(written.editor).toBe("nvim");
+      expect(written.ignoredPaths).toEqual([other]);
+      expect(written.trustedPaths).toEqual([projectPath]);
+      expect(Object.keys(written.projects)).toEqual([projectPath]);
+      expect(written.projects[projectPath].user).toEqual({ onEnter: "nvm use" });
+    });
+
+    it.each(["0", "false"])(
+      "--cron %s removes the schedule without running an update",
+      async (value) => {
+        vi.mocked(config.readConfig).mockResolvedValue({
+          version: 1,
+          roots: [{ path: codeRoot, name: "work" }],
+          projects: {},
+        });
+
+        const program = new Command();
+        registerUpdate(program);
+        await program.parseAsync(["node", "bet", "update", "--cron", value]);
+
+        expect(uninstallUpdateCron).toHaveBeenCalledTimes(1);
+        expect(scanRoots).not.toHaveBeenCalled();
+        expect(config.writeConfig).not.toHaveBeenCalled();
+        expect(process.exitCode).toBeUndefined();
+      },
+    );
+
+    it("--cron with a schedule still updates first, then installs it", async () => {
+      vi.mocked(config.readConfig).mockResolvedValue({
+        version: 1,
+        roots: [{ path: codeRoot, name: "work" }],
+        projects: {},
+      });
+
+      await runUpdate(["--cron", "2h"]);
+
+      expect(scanRoots).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(installUpdateCron).mock.calls[0][0].schedule).toBe("2h");
     });
 
     it("rejects an invalid --cron value before scanning", async () => {

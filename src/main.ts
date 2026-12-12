@@ -9,8 +9,10 @@ import { registerPath } from "./commands/path.js";
 import { registerShell } from "./commands/shell.js";
 import { registerCompletion } from "./commands/completion.js";
 import { registerIgnore } from "./commands/ignore.js";
+import { registerTrust } from "./commands/trust.js";
 import { registerEdit } from "./commands/edit.js";
 import { registerSkill } from "./commands/skill.js";
+import { guardLegacyShellOutput } from "./utils/legacy-shell.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as {
   version: string;
@@ -45,6 +47,9 @@ AI agent skill:
     bet skill                       print it, to load into any agent
 `;
 
+// Must run before anything is written to stdout.
+guardLegacyShellOutput();
+
 const program = new Command();
 
 program
@@ -71,6 +76,7 @@ registerSkill(program);
 program.commandsGroup("Index & config:");
 registerUpdate(program);
 registerIgnore(program);
+registerTrust(program);
 program.helpCommand(true);
 
 program.addHelpText("before", ASCII_HEADER);

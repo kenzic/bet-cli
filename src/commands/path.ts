@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import { pickProjectBySlug } from '../ui/pick-project.js';
+import { pathForStdout } from '../utils/terminal.js';
 
 export function registerPath(program: Command): void {
   program
@@ -8,6 +9,6 @@ export function registerPath(program: Command): void {
     .action(async (slug: string) => {
       const picked = await pickProjectBySlug(slug);
       if (!picked) return;
-      process.stdout.write(`${picked.project.path}\n`);
+      process.stdout.write(`${pathForStdout(picked.project.path)}\n`);
     });
 }

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { normalizeAbsolute } from "../utils/paths.js";
+import { isSameOrSubpath, normalizeAbsolute } from "../utils/paths.js";
 
 export const SKILL_NAME = "bet";
 
@@ -56,6 +56,58 @@ export class SkillConflictError extends Error {
   }
 }
 
+/**
+ * Thrown when installing would write through a symbolic link. The install
+ * location can sit inside a repository the user did not write (`--project`),
+ * where a planted link would send the write somewhere else.
+ */
+export class SkillSymlinkError extends Error {
+  constructor(
+    readonly linkPath: string,
+    reason: string,
+  ) {
+    super(`Refusing to install the skill: ${linkPath} ${reason}.`);
+    this.name = "SkillSymlinkError";
+  }
+}
+
+async function isSymlink(file: string): Promise<boolean> {
+  try {
+    return (await fs.lstat(file)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** `dir` itself, or its closest parent that exists (a dangling link counts). */
+async function closestExisting(dir: string): Promise<string> {
+  let current = dir;
+  for (;;) {
+    try {
+      await fs.lstat(current);
+      return current;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return current;
+      current = parent;
+    }
+  }
+}
+
+/** Fails unless `dir`, once symlinks are resolved, is inside `container`. */
+async function assertResolvesInside(dir: string, container: string): Promise<void> {
+  const existing = await closestExisting(dir);
+  let resolved: string;
+  try {
+    resolved = await fs.realpath(existing);
+  } catch {
+    throw new SkillSymlinkError(existing, "is a link that leads nowhere");
+  }
+  if (!isSameOrSubpath(resolved, await fs.realpath(container))) {
+    throw new SkillSymlinkError(existing, `leads outside ${container}`);
+  }
+}
+
 async function listFiles(dir: string): Promise<string[]> {
   const entries = await fs.readdir(dir, { recursive: true, withFileTypes: true });
   return entries
@@ -77,20 +129,34 @@ async function readIfExists(file: string): Promise<Buffer | undefined> {
  * Copies the bundled skill into `targetDir`. Files already identical are left
  * alone; files that differ are only overwritten with `force`, so local edits
  * are never discarded silently. Extra files in `targetDir` are left untouched.
+ *
+ * A destination file that is a symbolic link is never read or written, with
+ * or without `force`. With `containedIn` (the project folder, for
+ * `--project`), the install folder must also resolve to a place inside it.
+ * A skills folder the user linked themselves, such as `~/.claude/skills` kept
+ * in a dotfiles repository, is followed as before.
  */
 export async function installSkill(
   targetDir: string,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; containedIn?: string } = {},
 ): Promise<SkillInstallResult> {
   const sourceDir = getBundledSkillDir();
   const toWrite: { rel: string; content: Buffer }[] = [];
   const conflicts: string[] = [];
   let anyExisting = false;
 
+  if (options.containedIn !== undefined) {
+    await assertResolvesInside(targetDir, options.containedIn);
+  }
+
   for (const rel of await listFiles(sourceDir)) {
+    const dest = path.join(targetDir, rel);
+    if (await isSymlink(dest)) {
+      throw new SkillSymlinkError(dest, "is a symbolic link");
+    }
     const [content, existing] = await Promise.all([
       fs.readFile(path.join(sourceDir, rel)),
-      readIfExists(path.join(targetDir, rel)),
+      readIfExists(dest),
     ]);
     if (existing !== undefined) anyExisting = true;
     if (existing !== undefined && content.equals(existing)) continue;
@@ -108,7 +174,16 @@ export async function installSkill(
   for (const { rel, content } of toWrite) {
     const dest = path.join(targetDir, rel);
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    await fs.writeFile(dest, content);
+    // Create a new file and rename it into place. Unlike writing to `dest`,
+    // neither step follows a link that appeared there after the check above.
+    const temp = `${dest}.${process.pid}.tmp`;
+    try {
+      await fs.writeFile(temp, content, { flag: "wx" });
+      await fs.rename(temp, dest);
+    } catch (error) {
+      await fs.rm(temp, { force: true }).catch(() => {});
+      throw error;
+    }
   }
   return {
     status: anyExisting ? "updated" : "installed",

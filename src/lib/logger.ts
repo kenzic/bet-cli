@@ -29,10 +29,22 @@ function ensureStream(): fs.WriteStream {
   if (fileStream != null) {
     return fileStream;
   }
+  // The log names project paths and roots: readable by the user only.
   const logDir = getLogDir();
-  fs.mkdirSync(logDir, { recursive: true });
+  fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
   const logPath = getLogFilePath();
-  fileStream = fs.createWriteStream(logPath, { flags: "a" });
+  for (const [target, mode] of [
+    [logDir, 0o700],
+    [logPath, 0o600],
+  ] as const) {
+    try {
+      // Tightens a directory or log file created by an older version.
+      fs.chmodSync(target, mode);
+    } catch {
+      // The log file may not exist yet.
+    }
+  }
+  fileStream = fs.createWriteStream(logPath, { flags: "a", mode: 0o600 });
   return fileStream;
 }
 

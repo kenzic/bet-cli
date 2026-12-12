@@ -6,6 +6,27 @@ import { isInsideGitRepo } from "./git.js";
 
 const README_PATTERNS = ["**/README.md", "**/readme.txt"];
 
+/** Escapes glob syntax so a folder name is matched literally. */
+function escapeGlob(value: string): string {
+  return value.replace(/[\\()[\]{}*?!+@|^$]/g, "\\$&");
+}
+
+/**
+ * Glob patterns that keep the scan out of the ignored paths under `root`:
+ * each folder and everything below it. Without these, `bet ignore add` only
+ * hid a project from the index after its folder had been walked anyway.
+ */
+function ignoredPathPatterns(root: string, ignoredPaths: string[]): string[] {
+  const patterns: string[] = [];
+  for (const ignored of ignoredPaths) {
+    if (!isSubpath(ignored, root)) continue;
+    const relative = path.relative(root, ignored).split(path.sep).join("/");
+    const escaped = escapeGlob(relative);
+    patterns.push(escaped, `${escaped}/**`);
+  }
+  return patterns;
+}
+
 function addCandidate(
   map: Map<string, ProjectCandidate>,
   projectPath: string,
@@ -32,20 +53,29 @@ function addCandidate(
   map.set(projectPath, next);
 }
 
-export async function scanRoots(roots: string[], ignores: string[]): Promise<ProjectCandidate[]> {
+export async function scanRoots(
+  roots: string[],
+  ignores: string[],
+  ignoredPaths: string[] = [],
+): Promise<ProjectCandidate[]> {
   const candidates = new Map<string, ProjectCandidate>();
 
   // Exclude .git/** from ignores when scanning for .git directories
   const gitIgnores = ignores.filter((pattern) => pattern !== "**/.git/**");
 
   for (const root of roots) {
+    if (ignoredPaths.includes(root)) continue;
+    const skipIgnoredPaths = ignoredPathPatterns(root, ignoredPaths);
+
     const gitMatches = await fg("**/.git", {
       cwd: root,
       dot: true,
       onlyDirectories: false,
       onlyFiles: false,
       followSymbolicLinks: false,
-      ignore: gitIgnores,
+      ignore: [...gitIgnores, ...skipIgnoredPaths],
+      // One folder that cannot be read must not fail the whole update.
+      suppressErrors: true,
     });
 
     // Matches are relative to `root`, so the containing dir is always inside it.
@@ -60,8 +90,9 @@ export async function scanRoots(roots: string[], ignores: string[]): Promise<Pro
       dot: true,
       onlyFiles: true,
       followSymbolicLinks: false,
-      ignore: ignores,
+      ignore: [...ignores, ...skipIgnoredPaths],
       caseSensitiveMatch: false,
+      suppressErrors: true,
     });
 
     for (const match of readmeMatches) {

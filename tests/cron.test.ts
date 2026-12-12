@@ -11,9 +11,14 @@ import {
 } from "../src/lib/cron.js";
 import { getConfigPath } from "../src/lib/config.js";
 
-vi.mock("../src/lib/config.js", () => ({
-  getConfigPath: vi.fn(() => path.join("/tmp", "bet-cron-test", "config.json")),
-}));
+vi.mock("../src/lib/config.js", () => {
+  const getConfigPath = vi.fn(() => path.join("/tmp", "bet-cron-test", "config.json"));
+  return {
+    getConfigPath,
+    // The real one also creates the directory; here it only names it.
+    ensureConfigDir: vi.fn(async () => path.dirname(getConfigPath())),
+  };
+});
 
 vi.mock("node:fs/promises", () => ({
   default: {
@@ -152,7 +157,7 @@ describe("cron", () => {
         "# other job",
         "0 9 * * * /run/backup",
         "# bet:update",
-        "0 * * * * /old/wrapper.sh",
+        "0 * * * * '/old/config/bet/bet-update-cron.sh'",
         "",
       ].join("\n");
 
@@ -179,7 +184,7 @@ describe("cron", () => {
       expect(writtenCrontab).toContain("# bet:update");
       expect(writtenCrontab).toContain("*/5 * * * *");
       expect(writtenCrontab).toContain(wrapperPath);
-      expect(writtenCrontab).not.toContain("/old/wrapper.sh");
+      expect(writtenCrontab).not.toContain("/old/config/bet");
       const betBlocks = (writtenCrontab.match(/# bet:update/g) ?? []).length;
       expect(betBlocks).toBe(1);
     });
@@ -217,6 +222,8 @@ describe("cron", () => {
       expect(script).toContain(
         `'/opt/node js/bin/node' '/usr/lib/bet/dist/index.js' update >> '${path.join(spacedDir, "cron-update.log")}' 2>&1`,
       );
+      // Run by cron as this user only.
+      expect(fs.chmod).toHaveBeenCalledWith(wrapperPath, 0o700);
     });
 
     it("surfaces a clear error when crontab cannot be run", async () => {
@@ -243,7 +250,7 @@ describe("cron", () => {
       const existingCrontab = [
         "0 9 * * * /run/backup",
         "# bet:update",
-        "0 * * * * /path/to/wrapper.sh",
+        "0 * * * * '/path/to/bet-update-cron.sh'",
         "",
       ].join("\n");
       let writtenCrontab = "";
@@ -263,11 +270,38 @@ describe("cron", () => {
 
       expect(writtenCrontab).toContain("0 9 * * * /run/backup");
       expect(writtenCrontab).not.toContain("# bet:update");
-      expect(writtenCrontab).not.toContain("/path/to/wrapper.sh");
+      expect(writtenCrontab).not.toContain("/path/to/bet-update-cron.sh");
+    });
+
+    it("keeps an unrelated job that ended up after the marker in a hand-edited crontab", async () => {
+      const existingCrontab = [
+        "# bet:update",
+        "30 2 * * * /usr/local/bin/backup-photos",
+        "0 9 * * * /run/report",
+        "",
+      ].join("\n");
+      let writtenCrontab = "";
+
+      vi.mocked(spawnSync).mockImplementation((cmd, args, opts) => {
+        if (cmd === "crontab" && args?.[0] === "-l") {
+          return { status: 0, stdout: existingCrontab, stderr: "", output: [] } as ReturnType<typeof spawnSync>;
+        }
+        if (cmd === "crontab" && args?.[0] === "-" && opts?.input) {
+          writtenCrontab = opts.input as string;
+          return { status: 0, stdout: "", stderr: "", output: [] } as ReturnType<typeof spawnSync>;
+        }
+        return { status: 1, stdout: "", stderr: "unexpected", output: [] } as ReturnType<typeof spawnSync>;
+      });
+
+      await uninstallUpdateCron();
+
+      expect(writtenCrontab).toBe(
+        "30 2 * * * /usr/local/bin/backup-photos\n0 9 * * * /run/report\n",
+      );
     });
 
     it("removes crontab when bet was the only entry", async () => {
-      const existingCrontab = ["# bet:update", "0 * * * * /path/to/wrapper.sh"].join("\n");
+      const existingCrontab = ["# bet:update", "0 * * * * '/path/to/bet-update-cron.sh'"].join("\n");
       const calls: { cmd: string; args?: string[] }[] = [];
 
       vi.mocked(spawnSync).mockImplementation((cmd, args) => {

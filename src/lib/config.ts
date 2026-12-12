@@ -57,7 +57,8 @@ function normalizeSlugParentFolders(parsed: unknown): string[] | undefined {
   return list.length === 0 ? undefined : list;
 }
 
-function normalizeIgnoredPaths(parsed: unknown): string[] | undefined {
+/** Used for `ignoredPaths` and `trustedPaths`: absolute paths, or undefined when empty. */
+function normalizePathList(parsed: unknown): string[] | undefined {
   if (!Array.isArray(parsed)) return undefined;
   const list = parsed
     .filter((x): x is string => typeof x === "string")
@@ -109,7 +110,8 @@ async function readAppConfig(): Promise<AppConfig> {
 
   const editor = normalizeEditor(parsed.editor);
   const ignores = normalizeIgnores(parsed.ignores);
-  const ignoredPaths = normalizeIgnoredPaths(parsed.ignoredPaths);
+  const ignoredPaths = normalizePathList(parsed.ignoredPaths);
+  const trustedPaths = normalizePathList(parsed.trustedPaths);
   const slugParentFolders = normalizeSlugParentFolders(parsed.slugParentFolders);
   return {
     version: typeof parsed.version === "number" ? parsed.version : 1,
@@ -117,6 +119,7 @@ async function readAppConfig(): Promise<AppConfig> {
     ...(editor !== undefined && { editor }),
     ...(ignores !== undefined && { ignores }),
     ...(ignoredPaths !== undefined && { ignoredPaths }),
+    ...(trustedPaths !== undefined && { trustedPaths }),
     ...(slugParentFolders !== undefined && { slugParentFolders }),
   };
 }
@@ -165,9 +168,41 @@ export async function readConfig(): Promise<Config> {
   };
 }
 
+// The index lists every project path and README summary on the machine, so
+// it is readable by the user only.
+export const CONFIG_DIR_MODE = 0o700;
+export const CONFIG_FILE_MODE = 0o600;
+
+/** Creates the config directory if needed and makes it private. */
+export async function ensureConfigDir(): Promise<string> {
+  await fs.mkdir(CONFIG_DIR, { recursive: true, mode: CONFIG_DIR_MODE });
+  // mkdir leaves an existing directory's mode alone; tighten older installs.
+  await fs.chmod(CONFIG_DIR, CONFIG_DIR_MODE).catch(() => {});
+  return CONFIG_DIR;
+}
+
+/**
+ * Writes JSON through a temp file renamed into place, so a reader (or a
+ * second `bet` running at the same moment, such as the scheduled update)
+ * never sees a half-written file.
+ *
+ * If the file is a symlink, for example into a dotfiles repository, the file
+ * it points to is replaced and the link is kept.
+ */
 async function writeJson(filePath: string, value: unknown): Promise<void> {
-  await fs.mkdir(CONFIG_DIR, { recursive: true });
-  await fs.writeFile(filePath, JSON.stringify(value, null, 2), "utf8");
+  await ensureConfigDir();
+  const target = await fs.realpath(filePath).catch(() => filePath);
+  const temp = `${target}.${process.pid}.tmp`;
+  try {
+    await fs.writeFile(temp, JSON.stringify(value, null, 2), {
+      encoding: "utf8",
+      mode: CONFIG_FILE_MODE,
+    });
+    await fs.rename(temp, target);
+  } catch (error) {
+    await fs.rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 export async function writeConfig(config: Config): Promise<void> {
@@ -177,6 +212,7 @@ export async function writeConfig(config: Config): Promise<void> {
     ...(config.editor !== undefined && { editor: config.editor }),
     ...(config.ignores !== undefined && { ignores: config.ignores }),
     ...(config.ignoredPaths !== undefined && { ignoredPaths: config.ignoredPaths }),
+    ...(config.trustedPaths !== undefined && { trustedPaths: config.trustedPaths }),
     ...(config.slugParentFolders !== undefined && {
       slugParentFolders: config.slugParentFolders,
     }),

@@ -3,6 +3,12 @@ import { Command } from "commander";
 import React from "react";
 import { renderToString, Box, Text } from "ink";
 import { getDirtyStatus, isInsideGitRepo } from "../lib/git.js";
+import { isPathTrusted } from "../lib/trust.js";
+import { shellQuote } from "../utils/shell.js";
+import {
+  stripControlCharacters as clean,
+  toOutputJson,
+} from "../utils/terminal.js";
 import { formatDate } from "../utils/format.js";
 import { pickProjectBySlug } from "../ui/pick-project.js";
 import { readReadmeContent } from "../lib/readme.js";
@@ -43,19 +49,30 @@ export function registerInfo(program: Command): void {
       async (slug: string, options: { json?: boolean; full?: boolean }) => {
         const picked = await pickProjectBySlug(slug);
         if (!picked) return;
-        const { project } = picked;
+        const { project, config } = picked;
 
         if (options.json) {
-          process.stdout.write(JSON.stringify(project, null, 2));
-          process.stdout.write("\n");
+          process.stdout.write(`${toOutputJson(project)}\n`);
           return;
         }
 
         const description =
           project.user?.description ?? project.auto.description ?? "—";
-        // Compute git status live
+        // Git status is computed live, but only where the user has said the
+        // folder is theirs: git obeys the config inside the folder it runs in.
         const hasGit = await isInsideGitRepo(project.path);
-        const dirty = hasGit ? await getDirtyStatus(project.path) : undefined;
+        const gitSkipped =
+          hasGit && !isPathTrusted(project.path, config.trustedPaths);
+        const dirty =
+          hasGit && !gitSkipped ? await getDirtyStatus(project.path) : undefined;
+        const dirtyLabel = gitSkipped
+          ? "not checked"
+          : dirty === undefined
+            ? "unknown"
+            : dirty
+              ? "yes"
+              : "no";
+        const trustCommand = `bet trust add ${shellQuote(project.path)}`;
 
         if (process.stdin.isTTY) {
           const readme = options.full
@@ -103,9 +120,7 @@ export function registerInfo(program: Command): void {
                   />
                   <MetaRow
                     label="Git dirty"
-                    value={
-                      dirty === undefined ? "unknown" : dirty ? "yes" : "no"
-                    }
+                    value={dirtyLabel}
                     valueColor={
                       dirty === undefined ? "yellow" : dirty ? "red" : "green"
                     }
@@ -167,6 +182,14 @@ export function registerInfo(program: Command): void {
                   </Text>
                 </Box>
               ) : null}
+              {gitSkipped ? (
+                <Box marginTop={1}>
+                  <Text color="yellow">
+                    Git status is only checked in folders you have trusted. If
+                    this project is yours: <Text bold>{trustCommand}</Text>
+                  </Text>
+                </Box>
+              ) : null}
             </Box>
           );
 
@@ -177,11 +200,17 @@ export function registerInfo(program: Command): void {
           return;
         }
 
-        process.stdout.write(`${chalk.bold(project.slug)}\n`);
-        process.stdout.write(`${chalk.dim(project.path)}\n\n`);
+        // Plain text goes to the terminal as it is, so everything that comes
+        // from the project folder (names, README text) is cleaned first.
+        process.stdout.write(`${chalk.bold(clean(project.slug))}\n`);
+        process.stdout.write(`${chalk.dim(clean(project.path))}\n\n`);
 
-        process.stdout.write(`${chalk.bold("Root:")} ${project.rootName}\n`);
-        process.stdout.write(`${chalk.bold("Root path:")} ${project.root}\n`);
+        process.stdout.write(
+          `${chalk.bold("Root:")} ${clean(project.rootName)}\n`,
+        );
+        process.stdout.write(
+          `${chalk.bold("Root path:")} ${clean(project.root)}\n`,
+        );
         process.stdout.write(
           `${chalk.bold("Git:")} ${hasGit ? "yes" : "no"}\n`,
         );
@@ -194,7 +223,9 @@ export function registerInfo(program: Command): void {
             ? ((await readReadmeContent(project.path, { full: true })) ??
               description)
             : description;
-        process.stdout.write(`${chalk.bold("Description:")} ${descToShow}\n`);
+        process.stdout.write(
+          `${chalk.bold("Description:")} ${clean(descToShow)}\n`,
+        );
         process.stdout.write(
           `${chalk.bold("Started:")} ${formatDate(project.auto.startedAt)}\n`,
         );
@@ -205,18 +236,18 @@ export function registerInfo(program: Command): void {
           `${chalk.bold("Last indexed:")} ${formatDate(project.auto.lastIndexedAt)}\n`,
         );
         process.stdout.write(
-          `${chalk.bold("Dirty:")} ${dirty === undefined ? "unknown" : dirty ? "yes" : "no"}\n`,
+          `${chalk.bold("Dirty:")} ${dirtyLabel}${gitSkipped ? ` (folder not trusted; if it is yours: ${clean(trustCommand)})` : ""}\n`,
         );
 
         if (project.user?.tags?.length) {
           process.stdout.write(
-            `${chalk.bold("Tags:")} ${project.user.tags.join(", ")}\n`,
+            `${chalk.bold("Tags:")} ${clean(project.user.tags.join(", "))}\n`,
           );
         }
 
         if (project.user?.onEnter) {
           process.stdout.write(
-            `${chalk.bold("On enter:")} ${project.user.onEnter}\n`,
+            `${chalk.bold("On enter:")} ${clean(project.user.onEnter)}\n`,
           );
         }
       },

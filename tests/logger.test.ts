@@ -9,6 +9,7 @@ vi.mock("node:fs", async (importOriginal) => {
     default: {
       ...actual,
       mkdirSync: vi.fn(),
+      chmodSync: vi.fn(),
       createWriteStream: vi.fn(() => ({ write: fileWrite })),
     },
   };
